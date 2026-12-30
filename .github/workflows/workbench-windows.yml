@@ -39,4 +39,3 @@ jobs:
         run: cargo build --locked -p arke-app --bin arke
       - name: Check binary
         run: Get-Item target/debug/arke.exe | Select-Object Name, Length
-

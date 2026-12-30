@@ -1,0 +1,93 @@
+#requires -Version 7.0
+# Run against two private builds in a Windows desktop session. No settings from the installed copy.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string] $Base,
+    [Parameter(Mandatory)] [string] $Head,
+    [Parameter(Mandatory)] [string] $Folder,
+    [ValidateSet('Idle', 'Browse', 'AfterTools')] [string] $Scenario = 'Idle',
+    [ValidateRange(5, 99)] [int] $Runs = 5,
+    [ValidateRange(5, 600)] [int] $SettleSeconds = 30
+)
+$ErrorActionPreference = 'Stop'
+if (-not $IsWindows) { throw 'This measurement needs a Windows desktop.' }
+if ($Runs % 2 -eq 0) { throw 'Use an odd number of rounds.' }
+$folderPath = (Get-Item -LiteralPath $Folder).FullName
+if (-not [IO.Directory]::Exists($folderPath)) { throw 'Folder must be a directory.' }
+$inputPaths = @{ Base = (Get-Item -LiteralPath $Base).FullName; Head = (Get-Item -LiteralPath $Head).FullName }
+if ($inputPaths.Base -eq $inputPaths.Head) { throw 'Use separate baseline and candidate executables.' }
+$outDir = Join-Path (Get-Location) ('memory-' + $Scenario + '-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $outDir
+$csv = Join-Path $outDir 'samples.csv'
+function Get-Middle([double[]] $Values) {
+    $sorted = @($Values | Sort-Object)
+    return $sorted[[int][math]::Floor($sorted.Count / 2)]
+}
+function Measure-Window([string] $Kind, [int] $Round) {
+    $work = Join-Path $outDir "$Kind-$Round"
+    $null = New-Item -ItemType Directory -Path (Join-Path $work 'data') -Force
+    [IO.File]::WriteAllText((Join-Path $work 'data/settings.json'), '{}')
+    $exe = Join-Path $work 'arke.exe'
+    Copy-Item -LiteralPath $inputPaths[$Kind] -Destination $exe
+    $info = [Diagnostics.ProcessStartInfo]::new($exe)
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = $work
+    $info.Environment['ARKE_NO_FOLDER_HANDLER'] = '1'
+    foreach ($item in @('--no-resident','--new-window',$folderPath)) { $info.ArgumentList.Add($item) }
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            Start-Sleep -Milliseconds 250
+            $process.Refresh()
+            if ($process.HasExited -or $clock.Elapsed.TotalSeconds -gt 90) { throw "No window for $Kind" }
+        } until ($process.MainWindowHandle -ne 0)
+        if ($Scenario -eq 'AfterTools') {
+            $action = if ($Kind -eq 'Head') {
+                'Complete 50 tool cycles, close all tool windows and return to the starting folder.'
+            } else {
+                'Repeat the matching navigation 50 times without tools and return to the starting folder.'
+            }
+            $null = Read-Host "$Kind $Round - $action Press Enter when ready"
+        }
+        Start-Sleep -Seconds $SettleSeconds
+        $samples = foreach ($j in 1..5) {
+            $process.Refresh()
+            if ($process.HasExited -or $process.MainWindowHandle -eq 0) { throw 'Window closed during measurement.' }
+            [pscustomobject]@{
+                Kind=$Kind; Round=$Round; Scenario=$Scenario; Sample=$j
+                PrivateBytes=$process.PrivateMemorySize64; WorkingSet=$process.WorkingSet64
+                PeakWorkingSet=$process.PeakWorkingSet64; Handles=$process.HandleCount
+            }
+            Start-Sleep -Milliseconds 500
+        }
+        $samples | Export-Csv -LiteralPath $csv -Append -NoTypeInformation
+        [pscustomobject]@{
+            Kind=$Kind; Round=$Round
+            PrivateBytes=Get-Middle $samples.PrivateBytes
+            WorkingSet=Get-Middle $samples.WorkingSet
+        }
+    } finally {
+        if (-not $process.HasExited) {
+            $null = $process.CloseMainWindow()
+            if (-not $process.WaitForExit(10000)) { throw "Close only this test window manually. PID $($process.Id)" }
+        }
+        $process.Dispose()
+        Remove-Item -LiteralPath $exe
+    }
+}
+Write-Host "Samples: $csv"
+$all = foreach ($round in 1..$Runs) {
+    $order = if ($round % 2) { 'Base','Head' } else { 'Head','Base' }
+    foreach ($kind in $order) { Measure-Window $kind $round }
+}
+$allowed = if ($Scenario -eq 'Idle') { 3 } else { 5 }
+$failed = $false
+foreach ($field in 'PrivateBytes','WorkingSet') {
+    $a = Get-Middle ($all.Where({$_.Kind -eq 'Base'}).$field)
+    $b = Get-Middle ($all.Where({$_.Kind -eq 'Head'}).$field)
+    $delta = 100 * ($b - $a) / $a
+    [pscustomobject]@{ Metric=$field; BaseBytes=$a; HeadBytes=$b; ChangePercent=[math]::Round($delta,2); LimitPercent=$allowed }
+    if ($delta -gt $allowed) { $failed = $true }
+}
+if ($failed) { throw "Memory budget exceeded for $Scenario." }

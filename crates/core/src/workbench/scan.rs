@@ -75,6 +75,8 @@ pub struct Difference {
     pub dir: Direction,
     /// Both sides are ordinary files.
     pub pair: bool,
+    /// A directory marker, never the sum of a subtree.
+    pub directory: bool,
 }
 impl Difference {
     /// Whether the source exists and can be planned.
@@ -231,6 +233,7 @@ pub fn scan(roots: &[PathBuf; 2], opts: &Options, p: &Progress) -> Result<Vec<Di
                 detail,
                 dir: Direction::Skip,
                 pair: false,
+                directory: false,
             });
             continue;
         }
@@ -252,6 +255,7 @@ pub fn scan(roots: &[PathBuf; 2], opts: &Options, p: &Progress) -> Result<Vec<Di
                 detail: String::new(),
                 dir: Direction::Skip,
                 pair: false,
+                directory: false,
             };
             let mut read = || -> io::Result<Option<State>> {
                 let meta = |i: usize| {
@@ -274,6 +278,7 @@ pub fn scan(roots: &[PathBuf; 2], opts: &Options, p: &Progress) -> Result<Vec<Di
                     }
                 }
                 if dirs[0] || dirs[1] {
+                    row.directory = true;
                     if a.is_some() && b.is_some() && dirs[0] != dirs[1] {
                         return Ok(Some(Type));
                     }

@@ -428,3 +428,29 @@ fn workbench_buttons_use_the_active_selection(cx: &mut TestAppContext) {
         format!("-f \"{}\"", Path::new(dir).join("a b.json").display())
     );
 }
+
+#[gpui::test]
+fn workbench_windows_release_on_close(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let dir = if cfg!(windows) { r"C:\w" } else { "/w" };
+    fs.insert_dir(dir, vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, dir);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(dir));
+    let initial = cx.cx.update(|cx| cx.windows());
+    let ids: Vec<_> = initial.iter().map(|w| w.window_id()).collect();
+    for i in 0..50 {
+        click(cx, &format!("workbench-tool-{}", i % 4));
+        let windows = cx.cx.update(|cx| cx.windows());
+        assert_eq!(windows.len(), ids.len() + 1);
+        let panel = windows
+            .into_iter()
+            .find(|w| !ids.contains(&w.window_id()))
+            .unwrap();
+        panel
+            .update(&mut cx.cx, |_, w, _| w.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.cx.update(|cx| cx.windows().len()), ids.len());
+    }
+}

@@ -262,6 +262,39 @@ mod tests {
         assert_eq!(fs::read_dir(root).unwrap().count(), 2);
     }
     #[test]
+    fn case_only_and_existing_sibling() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let a = root.join("a B.txt");
+        fs::write(&a, "one").unwrap();
+        fs::write(root.join("taken.txt"), "two").unwrap();
+        let rule = RenameSpec::new(Mode::Case(rename::CaseKind::Upper));
+        let preview_for =
+            |s: Option<&str>| preview(root, std::slice::from_ref(&a), &rule, s, &HashMap::new());
+        assert!(
+            preview_for(Some("a B.txt\tTAKEN.txt"))
+                .unwrap()
+                .steps()
+                .is_err()
+        );
+        assert!(preview_for(Some("a B.txt\tnew.txt\na b.TXT\tother.txt")).is_err());
+        assert_eq!(
+            preview_for(Some("a B.txt\tx.txt\nmissing\ty"))
+                .unwrap()
+                .notes
+                .len(),
+            1
+        );
+        let steps = preview_for(None).unwrap().steps().unwrap();
+        assert_eq!(steps.len(), 2);
+        let inverse = execute(&steps, run).unwrap();
+        assert_eq!(fs::read(root.join("A B.txt")).unwrap(), b"one");
+        execute(&inverse, run).unwrap();
+        assert_eq!(fs::read(&a).unwrap(), b"one");
+        assert_eq!(fs::read(root.join("taken.txt")).unwrap(), b"two");
+    }
+
+    #[test]
     fn rename_modes() {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("A甲.png");

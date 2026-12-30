@@ -6,7 +6,7 @@ use crate::{
     custom_commands::RunCustomCommand,
     explorer::{Explorer, Services, ops::JobEnv},
     settings::SettingsStore,
-    shell::{FileOp, OpOutcome},
+    shell::{FileId, FileOp, OpOutcome},
     text_input::{InputEvent, TextInput},
     theme::{self, UiFont as _},
 };
@@ -107,10 +107,17 @@ impl Workspace {
             .px_2()
             .py_1()
             .text_size(theme::fs_13());
-        for tool in [Tool::Plan, Tool::Diff, Tool::Rename, Tool::Pins] {
-            bar = bar.child(button(tool.title(), cx, move |this, _, cx| {
-                this.open_tool(tool, cx)
-            }));
+        for (i, tool) in [Tool::Plan, Tool::Diff, Tool::Rename, Tool::Pins]
+            .into_iter()
+            .enumerate()
+        {
+            bar = bar.child(
+                div()
+                    .debug_selector(move || format!("workbench-tool-{i}"))
+                    .child(button(tool.title(), cx, move |this, _, cx| {
+                        this.open_tool(tool, cx)
+                    })),
+            );
         }
         let pinned = pins(&self.pin_key(cx), cx);
         if !pinned.is_empty() {
@@ -195,13 +202,14 @@ struct Panel {
     editing: Option<PathBuf>,
     preview: Option<batch::Preview>,
     undo: batch::Changes,
+    ids: HashMap<PathBuf, FileId>,
     revision: usize,
 }
 enum Output {
     Plan(Vec<scan::Difference>),
     Diff(text::Page),
-    Preview(batch::Preview),
-    Written(batch::Changes),
+    Preview(batch::Preview, HashMap<PathBuf, FileId>),
+    Written(batch::Changes, HashMap<PathBuf, FileId>),
 }
 impl Drop for Panel {
     fn drop(&mut self) {
@@ -292,6 +300,7 @@ impl Panel {
                         editing: None,
                         preview: None,
                         undo: vec![],
+                        ids: HashMap::new(),
                         revision: 0,
                     };
                     if tool == Tool::Diff && pair.iter().all(|v| !v.as_os_str().is_empty()) {
@@ -383,7 +392,8 @@ impl Panel {
                         }
                         this.page = Some(page);
                     }
-                    Ok(Output::Preview(preview)) => {
+                    Ok(Output::Preview(preview, ids)) => {
+                        this.ids = ids;
                         this.message = format!(
                             "已预览 {} 项，冲突 {} 项，未匹配 {} 项",
                             preview.rows.len(),
@@ -396,7 +406,8 @@ impl Panel {
                         );
                         this.preview = Some(preview);
                     }
-                    Ok(Output::Written(undo)) => {
+                    Ok(Output::Written(undo, ids)) => {
+                        this.ids = ids;
                         this.message = if undo.is_empty() {
                             "已撤销"
                         } else {
@@ -493,7 +504,17 @@ impl Panel {
             self.tsv.clone(),
             self.edits.clone(),
         );
-        self.run(cx, move |_| {
+        let shell = self.services.shell.clone();
+        self.run(cx, move |progress| {
+            let mut ids = HashMap::new();
+            for path in &paths {
+                if progress.cancelled() {
+                    return Err("已取消".into());
+                }
+                if let Some(id) = shell.file_id(path) {
+                    ids.insert(path.clone(), id);
+                }
+            }
             batch::preview(
                 &root,
                 &paths,
@@ -501,7 +522,7 @@ impl Panel {
                 tsv.as_deref().map(String::as_str),
                 &edits,
             )
-            .map(Output::Preview)
+            .map(|preview| Output::Preview(preview, ids))
         });
     }
     fn write(&mut self, undo: bool, w: &mut Window, cx: &mut Context<Self>) {
@@ -519,9 +540,16 @@ impl Panel {
             }
         };
         let env = JobEnv::outside_pane(&self.services, Explorer::owner_from(w), cx);
+        let mut ids = self.ids.clone();
+        let shell = self.services.shell.clone();
         self.writing = true;
         self.run(cx, move |_| {
             let reverse = batch::execute(&steps, |from, to| {
+                if let Some(&expected) = ids.get(from)
+                    && shell.file_id(from) != Some(expected)
+                {
+                    return Err("源项目已被替换，请重新检查选区".into());
+                }
                 match std::fs::symlink_metadata(to) {
                     Ok(_) => return Err("目标已存在，停止改名".into()),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -542,12 +570,17 @@ impl Panel {
                     )
                     .result
                 {
-                    Ok(OpOutcome::Done) => Ok(()),
+                    Ok(OpOutcome::Done) => {
+                        if let Some(id) = ids.remove(from) {
+                            ids.insert(to.to_owned(), id);
+                        }
+                        Ok(())
+                    }
                     Ok(OpOutcome::Cancelled) => Err("已取消".into()),
                     Err(e) => Err(e.to_string()),
                 }
             })?;
-            Ok(Output::Written(if undo { vec![] } else { reverse }))
+            Ok(Output::Written(if undo { vec![] } else { reverse }, ids))
         });
     }
     fn preset(&mut self, save_it: bool, cx: &mut Context<Self>) {
@@ -734,10 +767,15 @@ impl Panel {
         );
         if self.tool == Tool::Plan {
             let mut n = 0;
+            let mut dirs = 0;
             let mut size = 0;
             for change in &self.changes {
                 if change.dir != Direction::Skip {
-                    n += 1;
+                    if change.directory {
+                        dirs += 1;
+                    } else {
+                        n += 1;
+                    }
                     size += change.bytes();
                 }
             }
@@ -762,7 +800,7 @@ impl Panel {
                         },
                     ))
                     .child(format!(
-                        "只读计划  ·  {} 项  ·  {} 字节  ·  点击箭头切换方向",
+                        "只读计划  ·  {} 个文件，{dirs} 个目录  ·  {} 字节  ·  点击箭头切换方向",
                         n, size
                     )),
             );

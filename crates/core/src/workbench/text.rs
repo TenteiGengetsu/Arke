@@ -174,6 +174,21 @@ mod tests {
         assert_eq!(page.lines[1].concat(), input);
     }
     #[test]
+    fn continuation_and_coarse_diff() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = [d.path().join("a"), d.path().join("b")];
+        for (i, p) in paths.iter().enumerate() {
+            std::fs::write(p, format!("{}末行{i}", format!("v{i}\n").repeat(PAGE))).unwrap();
+        }
+        let load = |n| compare(&paths, n, &Progress::default(), &|_| unreachable!()).unwrap();
+        let first = load(0);
+        assert!(first.more && first.diff.coarse);
+        let next = load(1);
+        assert_eq!(next.offset, PAGE);
+        assert_eq!(next.lines[0], ["末行0"]);
+        assert!(!next.more);
+    }
+    #[test]
     fn unicode_endings() {
         let d = tempfile::tempdir().unwrap();
         let paths = [d.path().join("a"), d.path().join("b")];
