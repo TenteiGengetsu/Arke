@@ -107,6 +107,7 @@ pub mod archive_path;
 pub mod archive_service;
 pub mod collate;
 pub mod compare;
+pub mod workbench;
 pub mod content;
 pub mod dirsize;
 pub mod droppable;
