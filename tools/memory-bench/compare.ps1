@@ -19,6 +19,11 @@ if ($inputPaths.Base -eq $inputPaths.Head) { throw 'Use separate baseline and ca
 $outDir = Join-Path (Get-Location) ('memory-' + $Scenario + '-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $outDir
 $csv = Join-Path $outDir 'samples.csv'
+# One private binary copy per build. Each round links to its copy next to fresh portable data.
+# Windows may still hold the image after the main window process exits.
+foreach ($kind in 'Base','Head') {
+    Copy-Item -LiteralPath $inputPaths[$kind] -Destination (Join-Path $outDir "$kind.exe")
+}
 function Get-Middle([double[]] $Values) {
     $sorted = @($Values | Sort-Object)
     return $sorted[[int][math]::Floor($sorted.Count / 2)]
@@ -28,7 +33,7 @@ function Measure-Window([string] $Kind, [int] $Round) {
     $null = New-Item -ItemType Directory -Path (Join-Path $work 'data') -Force
     [IO.File]::WriteAllText((Join-Path $work 'data/settings.json'), '{}')
     $exe = Join-Path $work 'arke.exe'
-    Copy-Item -LiteralPath $inputPaths[$Kind] -Destination $exe
+    $null = New-Item -ItemType HardLink -Path $exe -Target (Join-Path $outDir "$Kind.exe")
     $info = [Diagnostics.ProcessStartInfo]::new($exe)
     $info.UseShellExecute = $false
     $info.WorkingDirectory = $work
@@ -61,6 +66,7 @@ function Measure-Window([string] $Kind, [int] $Round) {
             }
             Start-Sleep -Milliseconds 500
         }
+        Write-Host "$Kind round $Round private=$(Get-Middle $samples.PrivateBytes) workingSet=$(Get-Middle $samples.WorkingSet)"
         $samples | Export-Csv -LiteralPath $csv -Append -NoTypeInformation
         [pscustomobject]@{
             Kind=$Kind; Round=$Round
@@ -73,7 +79,6 @@ function Measure-Window([string] $Kind, [int] $Round) {
             if (-not $process.WaitForExit(10000)) { throw "Close only this test window manually. PID $($process.Id)" }
         }
         $process.Dispose()
-        Remove-Item -LiteralPath $exe
     }
 }
 Write-Host "Samples: $csv"
@@ -87,6 +92,7 @@ foreach ($field in 'PrivateBytes','WorkingSet') {
     $a = Get-Middle ($all.Where({$_.Kind -eq 'Base'}).$field)
     $b = Get-Middle ($all.Where({$_.Kind -eq 'Head'}).$field)
     $delta = 100 * ($b - $a) / $a
+    Write-Host "$Scenario $field base=$a head=$b change=$([math]::Round($delta,2))% allowed=$allowed%"
     [pscustomobject]@{ Metric=$field; BaseBytes=$a; HeadBytes=$b; ChangePercent=[math]::Round($delta,2); LimitPercent=$allowed }
     if ($delta -gt $allowed) { $failed = $true }
 }
