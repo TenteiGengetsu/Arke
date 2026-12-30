@@ -39,6 +39,7 @@ impl RenameItem {
     }
 
     /// The item with its creation time (for `{created}`).
+    #[must_use]
     pub fn with_created(mut self, created_ms: i64) -> Self {
         self.created_ms = created_ms;
         self
@@ -131,6 +132,8 @@ pub enum RenameError {
     Exists,
     /// Invalid search expression.
     BadRegex(String),
+    /// The generated sequence number is outside the signed 64-bit range.
+    CounterOverflow,
 }
 
 /// (stem, ext-with-dot). A leading dot alone (".gitignore") is not an extension.
@@ -166,13 +169,12 @@ pub fn expand_template(pattern: &str, mut lookup: impl FnMut(&str) -> Option<Str
             return out;
         };
         let tok = &after[..close];
-        match lookup(tok) {
-            Some(text) => out.push_str(&text),
-            None => {
-                out.push('{');
-                out.push_str(tok);
-                out.push('}');
-            }
+        if let Some(text) = lookup(tok) {
+            out.push_str(&text);
+        } else {
+            out.push('{');
+            out.push_str(tok);
+            out.push('}');
         }
         rest = &after[close + 1..];
     }
@@ -375,7 +377,11 @@ pub(super) fn transform(
             start,
             step,
         } => {
-            let n = start.saturating_add(step.saturating_mul(idx as i64));
+            let n = i64::try_from(idx)
+                .ok()
+                .and_then(|pos| step.checked_mul(pos))
+                .and_then(|delta| start.checked_add(delta))
+                .ok_or(RenameError::CounterOverflow)?;
             let name_tok = if spec.include_ext {
                 item.name.as_str()
             } else {
@@ -457,7 +463,7 @@ pub fn compute(items: &[RenameItem], spec: &RenameSpec) -> Vec<Result<String, Re
         .filter_map(|(it, r)| r.as_ref().ok().filter(|n| **n != it.name))
         .map(|n| n.to_lowercase())
         .collect();
-    for r in out.iter_mut() {
+    for r in &mut out {
         if let Ok(n) = r {
             let k = n.to_lowercase();
             if !moving.contains(&k) {

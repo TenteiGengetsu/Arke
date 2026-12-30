@@ -438,7 +438,10 @@ fn workbench_windows_release_on_close(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(dir));
     let initial = cx.cx.update(|cx| cx.windows());
-    let ids: Vec<_> = initial.iter().map(|w| w.window_id()).collect();
+    let ids: Vec<_> = initial
+        .iter()
+        .map(gpui::AnyWindowHandle::window_id)
+        .collect();
     for i in 0..50 {
         click(cx, &format!("workbench-tool-{}", i % 4));
         let windows = cx.cx.update(|cx| cx.windows());

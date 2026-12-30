@@ -81,7 +81,7 @@ pub struct Difference {
 impl Difference {
     /// Whether the source exists and can be planned.
     pub fn allows(&self, d: Direction) -> bool {
-        use State::*;
+        use State::{Conflict, Left, NewLeft, NewRight, Right};
         match d {
             Direction::Skip => true,
             Direction::ToLeft => matches!(self.state, Right | NewLeft | NewRight | Conflict),
@@ -198,9 +198,62 @@ fn compare(
         Some(State::NewRight)
     })
 }
+fn classify(
+    row: &mut Difference,
+    pair: &[Option<PathBuf>; 2],
+    paths: &[PathBuf; 2],
+    opts: &Options,
+    p: &Progress,
+    queue: &mut Vec<([PathBuf; 2], [bool; 2])>,
+    inc: &GlobSet,
+) -> io::Result<Option<State>> {
+    use State::{Left, Link, Right, Type};
+    let meta = |i: usize| {
+        pair[i]
+            .as_ref()
+            .map(|_| fs::symlink_metadata(&paths[i]))
+            .transpose()
+    };
+    let (a, b) = (meta(0)?, meta(1)?);
+    let mut dirs = [false; 2];
+    for (i, m) in [a.as_ref(), b.as_ref()].into_iter().enumerate() {
+        if let Some(m) = m {
+            if linked(m) || (!m.is_file() && !m.is_dir()) {
+                return Ok(Some(Link));
+            }
+            dirs[i] = m.is_dir();
+            if m.is_file() {
+                row.sizes[i] = m.len();
+            }
+        }
+    }
+    if dirs[0] || dirs[1] {
+        row.directory = true;
+        if a.is_some() && b.is_some() && dirs[0] != dirs[1] {
+            return Ok(Some(Type));
+        }
+        if opts.recursive {
+            queue.push((row.names.clone(), dirs));
+        }
+        if !inc.is_empty() {
+            return Ok(None);
+        }
+    } else if !inc.is_empty() && !matches(inc, &row.names[0]) {
+        return Ok(None);
+    }
+    match (&a, &b) {
+        (Some(a), Some(b)) if a.is_file() => {
+            row.pair = true;
+            compare(a, b, paths, opts.content, p)
+        }
+        (Some(_), None) => Ok(Some(Left)),
+        (None, Some(_)) => Ok(Some(Right)),
+        _ => Ok(None),
+    }
+}
 /// The caller owns the plan. A cancelled scan never returns a partial executable result.
 pub fn scan(roots: &[PathBuf; 2], opts: &Options, p: &Progress) -> Result<Vec<Difference>, String> {
-    use State::*;
+    use State::{Left, NewLeft, NewRight, Right, Unreadable};
     let inc = patterns(&opts.include)?;
     let exc = patterns(&opts.exclude)?;
     for root in roots {
@@ -257,51 +310,7 @@ pub fn scan(roots: &[PathBuf; 2], opts: &Options, p: &Progress) -> Result<Vec<Di
                 pair: false,
                 directory: false,
             };
-            let mut read = || -> io::Result<Option<State>> {
-                let meta = |i: usize| {
-                    pair[i]
-                        .as_ref()
-                        .map(|_| fs::symlink_metadata(&paths[i]))
-                        .transpose()
-                };
-                let (a, b) = (meta(0)?, meta(1)?);
-                let mut dirs = [false; 2];
-                for (i, m) in [a.as_ref(), b.as_ref()].into_iter().enumerate() {
-                    if let Some(m) = m {
-                        if linked(m) || (!m.is_file() && !m.is_dir()) {
-                            return Ok(Some(Link));
-                        }
-                        dirs[i] = m.is_dir();
-                        if m.is_file() {
-                            row.sizes[i] = m.len()
-                        }
-                    }
-                }
-                if dirs[0] || dirs[1] {
-                    row.directory = true;
-                    if a.is_some() && b.is_some() && dirs[0] != dirs[1] {
-                        return Ok(Some(Type));
-                    }
-                    if opts.recursive {
-                        queue.push((row.names.clone(), dirs));
-                    }
-                    if !inc.is_empty() {
-                        return Ok(None);
-                    }
-                } else if !inc.is_empty() && !matches(&inc, &row.names[0]) {
-                    return Ok(None);
-                }
-                match (&a, &b) {
-                    (Some(a), Some(b)) if a.is_file() => {
-                        row.pair = true;
-                        compare(a, b, &paths, opts.content, p)
-                    }
-                    (Some(_), None) => Ok(Some(Left)),
-                    (None, Some(_)) => Ok(Some(Right)),
-                    _ => Ok(None),
-                }
-            };
-            match read() {
+            match classify(&mut row, &pair, &paths, opts, p, &mut queue, &inc) {
                 Ok(None) => continue,
                 Ok(Some(state)) => {
                     row.state = state;

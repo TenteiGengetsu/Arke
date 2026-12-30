@@ -55,7 +55,7 @@ pub fn preview(
     paths: &[PathBuf],
     spec: &RenameSpec,
     tsv: Option<&str>,
-    edits: &HashMap<PathBuf, String>,
+    edits: &HashMap<PathBuf, String, impl std::hash::BuildHasher>,
 ) -> Result<Preview, String> {
     if paths.is_empty() {
         return Err("先选中要更名的文件".into());
@@ -86,7 +86,7 @@ pub fn preview(
     for (i, path) in paths.iter().enumerate() {
         let rel = path
             .strip_prefix(root)
-            .map_err(|_| format!("选区不在当前目录下 · {}", path.display()))?;
+            .map_err(|err| format!("选区不在当前目录下 · {} · {err}", path.display()))?;
         if path.ancestors().skip(1).any(|p| old.contains(p)) {
             return Err("请分开改名父目录和它的子项".into());
         }
@@ -109,7 +109,7 @@ pub fn preview(
             Ok(name) => {
                 row.new_name = name;
                 if let Err(err) = rename::validate(&row.new_name) {
-                    row.problem = format!("无效名称 · {err:?}")
+                    row.problem = format!("无效名称 · {err:?}");
                 } else {
                     *counts
                         .entry((path.parent(), row.new_name.to_lowercase()))
@@ -141,9 +141,9 @@ pub fn preview(
     for r in &mut out.rows {
         let k = (r.path.parent(), r.new_name.to_lowercase());
         if counts.get(&k).is_some_and(|n| *n > 1) {
-            r.problem = "多个条目指向同名目标".into()
+            r.problem = "多个条目指向同名目标".into();
         } else if occupied.contains(&k) {
-            r.problem = "已存在同名项目".into()
+            r.problem = "已存在同名项目".into();
         }
     }
     Ok(out)
@@ -194,11 +194,11 @@ pub fn execute(
             let mut report = format!("{} → {} · {e}", from.display(), to.display());
             for (a, b) in undo.iter().rev() {
                 if let Err(msg) = apply(a, b) {
-                    report.push_str(&format!(
-                        "\n回滚失败 {} → {} · {msg}",
+                    report = format!(
+                        "{report}\n回滚失败 {} → {} · {msg}",
                         a.display(),
                         b.display()
-                    ))
+                    );
                 }
             }
             return Err(report);

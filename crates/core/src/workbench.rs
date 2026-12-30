@@ -6,4 +6,4 @@ pub mod rename;
 pub mod scan;
 pub mod text;
 /// License for adapted RustyFiles algorithms.
-pub const MIT: &str = include_str!("LICENSE-MIT");
+pub const MIT: &str = include_str!("workbench/LICENSE-MIT");

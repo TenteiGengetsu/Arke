@@ -75,7 +75,7 @@ fn save(key: String, value: Value, cx: &mut App) {
                 prefs.other.insert(key, value);
             },
             cx,
-        )
+        );
     });
     cx.refresh_windows();
 }
@@ -115,7 +115,7 @@ impl Workspace {
                 div()
                     .debug_selector(move || format!("workbench-tool-{i}"))
                     .child(button(tool.title(), cx, move |this, _, cx| {
-                        this.open_tool(tool, cx)
+                        this.open_tool(tool, cx);
                     })),
             );
         }
@@ -132,7 +132,7 @@ impl Workspace {
                             .debug_selector(move || format!("workbench-{key}"))
                             .child(button(name.clone(), cx, move |ws, w, cx| {
                                 ws.active_view().clone().update(cx, |e, cx| {
-                                    e.on_run_custom(&RunCustomCommand(key), w, cx)
+                                    e.on_run_custom(&RunCustomCommand(key), w, cx);
                                 });
                             })),
                     );
@@ -143,20 +143,17 @@ impl Workspace {
     }
     fn open_tool(&self, tool: Tool, cx: &mut Context<Self>) {
         let active = self.active_view().read(cx);
-        let root = active
-            .current_path()
-            .map(Path::to_owned)
-            .unwrap_or_default();
+        let root = active.current_path().map_or_default(Path::to_owned);
         let mut paths: Vec<_> = active.menu_targets().into_iter().map(|(p, _)| p).collect();
         let mut pair = [PathBuf::new(), PathBuf::new()];
         for (i, spot) in self.shown().spots().enumerate() {
             let e = self.view_at(spot).read(cx);
             if tool == Tool::Diff {
                 if let [(p, false)] = e.menu_targets().as_slice() {
-                    pair[i] = p.clone();
+                    pair[i].clone_from(p);
                 }
             } else if let Some(dir) = e.current_path() {
-                pair[i] = dir.to_owned();
+                dir.clone_into(&mut pair[i]);
             }
         }
         if tool == Tool::Diff && paths.len() == 2 {
@@ -177,6 +174,12 @@ impl Workspace {
     }
 }
 const PRESETS: &str = "workbench.rename.presets";
+#[derive(PartialEq, Eq)]
+enum Activity {
+    Idle,
+    Reading,
+    Writing,
+}
 struct Panel {
     tool: Tool,
     services: Services,
@@ -185,8 +188,7 @@ struct Panel {
     paths: Vec<PathBuf>,
     inputs: Vec<Entity<TextInput>>,
     message: String,
-    busy: bool,
-    writing: bool,
+    activity: Activity,
     progress: Arc<Progress>,
     recursive: bool,
     content: bool,
@@ -240,7 +242,8 @@ impl Panel {
                 cx.new(|cx: &mut Context<Self>| {
                     let weak = cx.weak_entity();
                     window.on_window_should_close(cx, move |_, cx| {
-                        weak.upgrade().is_none_or(|panel| !panel.read(cx).writing)
+                        weak.upgrade()
+                            .is_none_or(|panel| panel.read(cx).activity != Activity::Writing)
                     });
                     let fields: Vec<(&str, String)> = match tool {
                         Tool::Plan | Tool::Diff => vec![
@@ -283,8 +286,7 @@ impl Panel {
                         paths,
                         inputs,
                         message: String::new(),
-                        busy: false,
-                        writing: false,
+                        activity: Activity::Idle,
                         progress: Arc::default(),
                         recursive: true,
                         content: true,
@@ -304,7 +306,7 @@ impl Panel {
                         revision: 0,
                     };
                     if tool == Tool::Diff && pair.iter().all(|v| !v.as_os_str().is_empty()) {
-                        panel.compare(cx)
+                        panel.compare(cx);
                     }
                     panel
                 })
@@ -322,7 +324,7 @@ impl Panel {
         self.changes = vec![];
         self.hunk = 0;
         self.message.clear();
-        if !self.writing {
+        if self.activity != Activity::Writing {
             self.progress.cancel();
         }
     }
@@ -341,14 +343,16 @@ impl Panel {
         work: impl FnOnce(&Progress) -> Result<Output, String> + Send + 'static,
     ) {
         self.progress = Arc::default();
-        self.busy = true;
+        if self.activity == Activity::Idle {
+            self.activity = Activity::Reading;
+        }
         self.message.clear();
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
-        let p = self.progress.clone();
+        let p = Arc::clone(&self.progress);
         let rev = self.revision;
         let task = cx.background_spawn(async move { work(&p) });
         if self.tool == Tool::Plan {
-            let token = self.progress.clone();
+            let token = Arc::clone(&self.progress);
             cx.spawn(async move |weak, cx| {
                 loop {
                     cx.background_executor()
@@ -357,7 +361,7 @@ impl Panel {
                     if !weak
                         .update(cx, |this, cx| {
                             cx.notify();
-                            this.busy && Arc::ptr_eq(&this.progress, &token)
+                            this.activity != Activity::Idle && Arc::ptr_eq(&this.progress, &token)
                         })
                         .unwrap_or(false)
                     {
@@ -370,8 +374,7 @@ impl Panel {
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |this, cx| {
-                this.busy = false;
-                this.writing = false;
+                this.activity = Activity::Idle;
                 cx.notify();
                 if this.revision != rev {
                     return;
@@ -445,7 +448,7 @@ impl Panel {
             self.changes = vec![];
             self.run(cx, move |p| scan::scan(&pair, &opts, p).map(Output::Plan));
         } else {
-            let shell = self.services.shell.clone();
+            let shell = Arc::clone(&self.services.shell);
             let page = self.page_no;
             self.page = None;
             self.run(cx, move |p| {
@@ -459,8 +462,14 @@ impl Panel {
         let mode = match self.mode {
             0 => Mode::Pattern {
                 pattern: first,
-                start: self.value(2, cx).parse().map_err(|_| "起始值应为整数")?,
-                step: self.value(3, cx).parse().map_err(|_| "步长应为整数")?,
+                start: self
+                    .value(2, cx)
+                    .parse()
+                    .map_err(|e| format!("起始值应为整数 · {e}"))?,
+                step: self
+                    .value(3, cx)
+                    .parse()
+                    .map_err(|e| format!("步长应为整数 · {e}"))?,
             },
             1 | 2 => Mode::FindReplace {
                 find: first,
@@ -504,7 +513,7 @@ impl Panel {
             self.tsv.clone(),
             self.edits.clone(),
         );
-        let shell = self.services.shell.clone();
+        let shell = Arc::clone(&self.services.shell);
         self.run(cx, move |progress| {
             let mut ids = HashMap::new();
             for path in &paths {
@@ -541,8 +550,8 @@ impl Panel {
         };
         let env = JobEnv::outside_pane(&self.services, Explorer::owner_from(w), cx);
         let mut ids = self.ids.clone();
-        let shell = self.services.shell.clone();
-        self.writing = true;
+        let shell = Arc::clone(&self.services.shell);
+        self.activity = Activity::Writing;
         self.run(cx, move |_| {
             let reverse = batch::execute(&steps, |from, to| {
                 if let Some(&expected) = ids.get(from)
@@ -661,7 +670,7 @@ impl Panel {
         ));
         if !self.undo.is_empty() {
             return body.child(button("撤销本批改名", cx, |s, w, cx| {
-                s.write(true, w, cx)
+                s.write(true, w, cx);
             }));
         }
         let mut modes = row();
@@ -850,6 +859,61 @@ impl Panel {
         body
     }
 
+    fn text_cells(page: &text::Page, i: usize) -> Vec<AnyElement> {
+        let mut cells = Vec::with_capacity(2);
+        let r = page.diff.rows[i];
+        let lines = [r.left, r.right];
+        let visible: [String; 2] = std::array::from_fn(|j| {
+            lines[j].map_or_else(String::new, |idx| {
+                let s = &page.lines[j][idx as usize];
+                let body = s
+                    .strip_suffix("\r\n")
+                    .or_else(|| s.strip_suffix('\n'))
+                    .unwrap_or(s);
+                let end = if s.ends_with("\r\n") {
+                    " ⟨CRLF⟩"
+                } else if s.ends_with('\n') {
+                    " ⟨LF⟩"
+                } else {
+                    " ⟨EOF⟩"
+                };
+                body.replace('\u{feff}', "⟨BOM⟩").replace('\t', "    ") + end
+            })
+        });
+        let (a, b) = filediff::changed_span(&visible[0], &visible[1]);
+        for (j, span) in [a, b].into_iter().enumerate() {
+            let mut cell = row()
+                .id(("side", j))
+                .flex_1()
+                .overflow_x_scroll()
+                .font_family(theme::mono_font());
+            if let Some(idx) = lines[j] {
+                let s = &visible[j];
+                let mut code = div().flex().flex_none().whitespace_nowrap();
+                code = code.child(s[..span.start].to_owned());
+                if !span.is_empty() {
+                    code = code.child(
+                        div()
+                            .bg(if j == 0 {
+                                theme::danger_wash(true)
+                            } else {
+                                theme::selection()
+                            })
+                            .child(s[span.clone()].to_owned()),
+                    );
+                }
+                cell = cell
+                    .child(
+                        div()
+                            .text_color(theme::text_muted())
+                            .child((page.offset + idx as usize + 1).to_string()),
+                    )
+                    .child(code.child(s[span.end..].to_owned()));
+            }
+            cells.push(cell.into_any_element());
+        }
+        cells
+    }
     fn item(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let mut line = row()
             .id(i)
@@ -859,57 +923,7 @@ impl Panel {
             .border_color(theme::line())
             .overflow_hidden();
         if let Some(page) = &self.page {
-            let r = page.diff.rows[i];
-            let lines = [r.left, r.right];
-            let visible: [String; 2] = std::array::from_fn(|j| {
-                lines[j].map_or_else(String::new, |idx| {
-                    let s = &page.lines[j][idx as usize];
-                    let body = s
-                        .strip_suffix("\r\n")
-                        .or_else(|| s.strip_suffix('\n'))
-                        .unwrap_or(s);
-                    let end = if s.ends_with("\r\n") {
-                        " ⟨CRLF⟩"
-                    } else if s.ends_with('\n') {
-                        " ⟨LF⟩"
-                    } else {
-                        " ⟨EOF⟩"
-                    };
-                    body.replace('\u{feff}', "⟨BOM⟩").replace('\t', "    ") + end
-                })
-            });
-            let (a, b) = filediff::changed_span(&visible[0], &visible[1]);
-            for (j, span) in [a, b].into_iter().enumerate() {
-                let mut cell = row()
-                    .id(("side", j))
-                    .flex_1()
-                    .overflow_x_scroll()
-                    .font_family(theme::mono_font());
-                if let Some(idx) = lines[j] {
-                    let s = &visible[j];
-                    let mut code = div().flex().flex_none().whitespace_nowrap();
-                    code = code.child(s[..span.start].to_owned());
-                    if !span.is_empty() {
-                        code = code.child(
-                            div()
-                                .bg(if j == 0 {
-                                    theme::danger_wash(true)
-                                } else {
-                                    theme::selection()
-                                })
-                                .child(s[span.clone()].to_owned()),
-                        );
-                    }
-                    cell = cell
-                        .child(
-                            div()
-                                .text_color(theme::text_muted())
-                                .child((page.offset + idx as usize + 1).to_string()),
-                        )
-                        .child(code.child(s[span.end..].to_owned()));
-                }
-                line = line.child(cell);
-            }
+            line = line.children(Self::text_cells(page, i));
         } else if let Some(preview) = &self.preview {
             if let Some(r) = preview.rows.get(i) {
                 let path = r.path.clone();
@@ -954,7 +968,7 @@ impl Panel {
             };
             line = line
                 .child(button(direction, cx, move |s, _, cx| {
-                    use Direction::*;
+                    use Direction::{Skip, ToLeft, ToRight};
                     let c = &mut s.changes[i];
                     c.dir = match c.dir {
                         Skip if c.allows(ToRight) => ToRight,
@@ -1003,8 +1017,8 @@ impl Render for Panel {
             .text_size(theme::fs_13())
             .text_color(theme::text())
             .bg(theme::paper());
-        if self.busy {
-            let mut info = row().child(if self.writing {
+        if self.activity != Activity::Idle {
+            let mut info = row().child(if self.activity == Activity::Writing {
                 "执行改名中，请等待操作结束".into()
             } else {
                 format!(

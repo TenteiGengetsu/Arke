@@ -55,7 +55,6 @@ mod place_rename;
 mod rail;
 mod recycle_page;
 mod render;
-mod workbench;
 mod report_page;
 mod requests;
 mod restore;
@@ -78,6 +77,7 @@ mod tabs;
 mod tabstrip;
 mod title_bar;
 mod tooltips;
+mod workbench;
 // The uninstaller is Windows-only (`crate::uninstall`).
 #[cfg(windows)]
 mod uninstall_page;

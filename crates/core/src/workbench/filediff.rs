@@ -133,8 +133,8 @@ fn edit_script(
     let (ma, mb) = (&a[prefix..a.len() - suffix], &b[prefix..b.len() - suffix]);
     let mut edits: Vec<Edit> = (0..prefix).map(|i| Edit::Same(i, i)).collect();
     let (middle, coarse) = match myers(ma, mb, max_edits, cancelled)? {
-        Some(m) => (m, false),
-        None => (
+        Alignment::Exact(m) => (m, false),
+        Alignment::Coarse => (
             (0..ma.len())
                 .map(Edit::Removed)
                 .chain((0..mb.len()).map(Edit::Added))
@@ -151,29 +151,34 @@ fn edit_script(
     Some((edits, coarse))
 }
 
+enum Alignment {
+    Exact(Vec<Edit>),
+    Coarse,
+}
+
 /// Myers' O((N+M)·D) greedy search, traced back through the furthest point reached on every
-/// diagonal after each step. `Some(None)`: more than `max_edits` edits; `None`: cancelled.
+/// diagonal after each step. `Alignment::Coarse`: more than `max_edits` edits; `None`: cancelled.
 fn myers(
     a: &[u32],
     b: &[u32],
     max_edits: usize,
     cancelled: &dyn Fn() -> bool,
-) -> Option<Option<Vec<Edit>>> {
-    let (n, m) = (a.len() as isize, b.len() as isize);
+) -> Option<Alignment> {
+    let (n, m) = (a.len().cast_signed(), b.len().cast_signed());
     if n == 0 || m == 0 {
         let e = (0..a.len())
             .map(Edit::Removed)
             .chain((0..b.len()).map(Edit::Added))
             .collect();
-        return Some(Some(e));
+        return Some(Alignment::Exact(e));
     }
     let max = (n + m) as usize;
     let limit = max.min(max_edits);
-    let off = max as isize + 1;
+    let off = max.cast_signed() + 1;
     let mut v = vec![0i32; 2 * max + 3];
     // before step d, the diagonals d may read (-d-1 ..= d+1)
     let mut trace: Vec<Vec<i32>> = Vec::new();
-    for d in 0..=limit as isize {
+    for d in 0..=limit.cast_signed() {
         if d % 64 == 0 && cancelled() {
             return None;
         }
@@ -193,19 +198,19 @@ fn myers(
             }
             v[(off + k) as usize] = x as i32;
             if x >= n && y >= m {
-                return Some(Some(trace_back(&trace, n, m)));
+                return Some(Alignment::Exact(trace_back(&trace, n, m)));
             }
             k += 2;
         }
     }
-    Some(None)
+    Some(Alignment::Coarse)
 }
 
 fn trace_back(trace: &[Vec<i32>], n: isize, m: isize) -> Vec<Edit> {
     let mut out = Vec::new();
     let (mut x, mut y) = (n, m);
     for (d, row) in trace.iter().enumerate().rev() {
-        let d = d as isize;
+        let d = d.cast_signed();
         // row[i] is diagonal i - d - 1
         let at = |k: isize| row[(k + d + 1) as usize] as isize;
         let k = x - y;

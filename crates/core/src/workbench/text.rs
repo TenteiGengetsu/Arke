@@ -24,6 +24,7 @@ pub struct Page {
     pub more: bool,
 }
 // Fixed line windows keep both sides aligned by source line for long inputs.
+const LIMIT: usize = 32 * 1024 * 1024;
 const PAGE: usize = 8192;
 fn read(
     path: &Path,
@@ -42,7 +43,6 @@ fn read(
             return Err(io::Error::other("已取消"));
         }
         data.clear();
-        const LIMIT: usize = 32 * 1024 * 1024;
         loop {
             if p.cancelled() {
                 return Err(io::Error::other("已取消"));
@@ -84,7 +84,7 @@ fn read(
                 if data.len() % 2 != 0 {
                     return Err(io::Error::other("UTF-16 数据不完整"));
                 }
-                let units = data.chunks_exact(2).map(|v| {
+                let units = data.as_chunks::<2>().0.iter().map(|v| {
                     if le {
                         u16::from_le_bytes([v[0], v[1]])
                     } else {
@@ -97,7 +97,7 @@ fn read(
                     } else {
                         "UTF-16 BE · BOM"
                     }
-                    .into()
+                    .into();
                 }
                 char::decode_utf16(units)
                     .collect::<Result<String, _>>()
@@ -106,21 +106,21 @@ fn read(
                 let (mut line, enc) =
                     decode_text(&data, legacy).ok_or_else(|| io::Error::other("不能按文本读取"))?;
                 if bom != 0 {
-                    line.insert(0, '\u{feff}')
+                    line.insert(0, '\u{feff}');
                 }
                 if i == 0 {
-                    label = format!("{}{}", enc.label(), if bom != 0 { " · BOM" } else { "" })
+                    label = format!("{}{}", enc.label(), if bom != 0 { " · BOM" } else { "" });
                 }
                 line
             };
             if i >= offset {
                 total += text.len();
-                if total > 32 * 1024 * 1024 {
+                if total > LIMIT {
                     return Err(io::Error::other(
                         "单页文本超过 32 MiB，无法在内存预算内比较",
                     ));
                 }
-                lines.push(text)
+                lines.push(text);
             }
         }
     }
