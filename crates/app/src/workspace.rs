@@ -55,6 +55,7 @@ mod place_rename;
 mod rail;
 mod recycle_page;
 mod render;
+mod workbench;
 mod report_page;
 mod requests;
 mod restore;

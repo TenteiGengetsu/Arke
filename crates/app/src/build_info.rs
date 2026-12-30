@@ -11,7 +11,7 @@ pub(crate) const COMMIT: &str = env!("ARKE_COMMIT");
 /// GitHub repo with releases (`owner/name`); empty disables update checks
 pub(crate) const RELEASES_REPO: &str = env!("ARKE_RELEASES_REPO");
 /// Where Arke's source code is published (Settings › About › Source code).
-pub(crate) const SOURCE_URL: &str = "https://github.com/Koimsurai/Arke";
+pub(crate) const SOURCE_URL: &str = "https://github.com/TenteiGengetsu/Arke/tree/develop";
 /// Whose Arke is, in Settings › About; the same words in every language (NOTICE, section 7(b)).
 pub(crate) const COPYRIGHT: &str = "Copyright (C) 2026 Koimsurai";
 /// Arke's own notice and license, first in Settings › About › Licenses.
@@ -31,7 +31,10 @@ pub(crate) const THIRD_PARTY_NOTICES: &str = include_str!("../../../THIRD_PARTY_
 pub(crate) fn licenses_text() -> String {
     let license = crate::texts::unpack(LICENSE);
     let licenses = crate::texts::unpack(THIRD_PARTY_LICENSES);
-    format!("{NOTICE}\n\n{license}\n\n{THIRD_PARTY_NOTICES}\n\n{licenses}")
+    let rustyfiles = arke_core::workbench::MIT;
+    format!(
+        "Modified version of Arke · 2026-12-30 · comparison, rename and workspace tools\n\n{NOTICE}\n\n{license}\n\nRustyFiles 1.3.5\n{rustyfiles}\n\n{THIRD_PARTY_NOTICES}\n\n{licenses}"
+    )
 }
 
 /// Release channel, ordered from most stable to newest.

@@ -17,7 +17,7 @@ use crate::settings::SettingsStore;
 impl Explorer {
     /// The commands offered on `targets` (nothing: the folder shown), in the user's order, each
     /// with its name. None off this PC's disks, where a program has no path to open.
-    pub(super) fn custom_rows(
+    pub(crate) fn custom_rows(
         &self,
         targets: &[(PathBuf, bool)],
         cx: &mut App,
@@ -46,7 +46,7 @@ impl Explorer {
     }
 
     /// From the command palette or a shortcut: on what is selected.
-    pub(super) fn on_run_custom(
+    pub(crate) fn on_run_custom(
         &mut self,
         action: &RunCustomCommand,
         _: &mut Window,

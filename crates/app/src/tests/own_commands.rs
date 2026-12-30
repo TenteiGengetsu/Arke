@@ -393,3 +393,38 @@ fn imported_programs_wait_for_a_yes(cx: &mut TestAppContext) {
     press_as(cx, "Button", &t!("backup.undo"));
     assert_eq!(runs(&settings(cx)), runs(&mine));
 }
+
+#[gpui::test]
+fn workbench_buttons_use_the_active_selection(cx: &mut TestAppContext) {
+    use super::kit::{draw, drawn};
+    let fs = FakeFs::new();
+    let dir = if cfg!(windows) { r"C:\w" } else { "/w" };
+    fs.insert_dir(dir, vec![file("a b.json", 7)]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), dir);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(dir));
+    change(cx, |s| {
+        s.commands = vec![CustomCommand {
+            files: true,
+            folders: false,
+            background: false,
+            types: vec!["json".into()],
+            ..command("abc", "Check JSON", r"C:\Tools\check.exe -f {file}")
+        }];
+        s.other
+            .insert("workbench.unnamed".into(), serde_json::json!(["cmd:abc"]));
+    });
+    draw(cx);
+    assert!(drawn(cx, "workbench-tools"));
+    assert!(!drawn(cx, "workbench-cmd:abc"));
+    cx.simulate_keystrokes("ctrl-a");
+    cx.run_until_parked();
+    draw(cx);
+    assert!(drawn(cx, "workbench-cmd:abc"));
+    click(cx, "workbench-cmd:abc");
+    assert_eq!(
+        run_number(cx, &shell, 1).1,
+        format!("-f \"{}\"", Path::new(dir).join("a b.json").display())
+    );
+}
