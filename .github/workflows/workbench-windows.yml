@@ -1,0 +1,42 @@
+name: Workbench Windows verification
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/workbench-windows.yml'
+      - 'crates/core/src/workbench/**'
+      - 'crates/app/src/workspace/workbench.rs'
+      - 'crates/app/src/tests/own_commands.rs'
+      - 'tools/memory-bench/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workbench-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    if: github.repository == 'TenteiGengetsu/Arke' && github.event.repository.private == false
+    runs-on: windows-latest
+    timeout-minutes: 55
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+      ARKE_CHANNEL: dev
+      ARKE_RELEASES_REPO: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test comparison and rename
+        run: cargo test --locked -p arke-core --lib workbench
+      - name: Test the pinned command entry point
+        run: cargo test --locked -p arke-app --lib workbench
+      - name: Build a local Windows binary without publishing
+        run: cargo build --locked -p arke-app --bin arke
+      - name: Check binary
+        run: Get-Item target/debug/arke.exe | Select-Object Name, Length
+
