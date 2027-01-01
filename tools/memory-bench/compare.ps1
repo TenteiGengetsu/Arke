@@ -57,20 +57,24 @@ function Measure-Window([string] $Kind, [int] $Round) {
             Start-Sleep -Milliseconds 250
             $process.Refresh()
             if ($process.HasExited -or $clock.Elapsed.TotalSeconds -gt 90) { throw "No window for $Kind" }
-        } until ($process.MainWindowHandle -ne 0)
+            # Process.MainWindowHandle can switch to an untitled 50x50 helper after Refresh.
+            # Keep the same titled, process-owned window for input and all size samples.
+            $windows = $driver.Windows()
+        } until ($windows.Length -eq 1)
+        $main = $windows[0]
         if ($Scenario -eq 'AfterTools') {
-            Invoke-ToolCycles $process $driver $Kind $Round (Join-Path $outDir 'cycles.csv')
+            Invoke-ToolCycles $process $driver $main $Kind $Round (Join-Path $outDir 'cycles.csv')
         }
         Start-Sleep -Seconds $SettleSeconds
         $samples = foreach ($j in 1..5) {
             $process.Refresh()
-            if ($process.HasExited -or $process.MainWindowHandle -eq 0) { throw 'Window closed during measurement.' }
+            if ($process.HasExited -or !$driver.Owns($main)) { throw 'Window closed during measurement.' }
             [pscustomobject]@{
                 Kind=$Kind; Round=$Round; Scenario=$Scenario; Sample=$j
                 PrivateBytes=$process.PrivateMemorySize64; WorkingSet=$process.WorkingSet64
                 PeakWorkingSet=$process.PeakWorkingSet64; Handles=$process.HandleCount
-                Windows=$driver.Windows().Length; Dpi=[WindowDriver]::GetDpiForWindow($process.MainWindowHandle)
-                Width=$driver.Client($process.MainWindowHandle).Right; Height=$driver.Client($process.MainWindowHandle).Bottom
+                Windows=$driver.Windows().Length; Dpi=[WindowDriver]::GetDpiForWindow($main)
+                Width=$driver.Client($main).Right; Height=$driver.Client($main).Bottom
             }
             Start-Sleep -Milliseconds 500
         }

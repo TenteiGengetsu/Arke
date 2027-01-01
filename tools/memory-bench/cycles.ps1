@@ -43,8 +43,7 @@ function Invoke-Result([WindowDriver]$Driver, [IntPtr]$Main, [int]$Key, [string]
     Start-Sleep -Milliseconds 100
     return $actual
 }
-function Invoke-ToolCycles($Process, [WindowDriver]$Driver, [string]$Kind, [int]$Round, [string]$Csv) {
-    $main = $Process.MainWindowHandle
+function Invoke-ToolCycles($Process, [WindowDriver]$Driver, [IntPtr]$Main, [string]$Kind, [int]$Round, [string]$Csv) {
     $null = Wait-Title $Driver $main '^Pair - '
     Start-Sleep -Milliseconds 800
     for ($i = 0; $i -le 50; $i++) {
