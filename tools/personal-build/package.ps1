@@ -31,6 +31,7 @@ Set-Content -LiteralPath (Join-Path $payload 'portable.txt') -Encoding utf8 -Val
 操作说明见 workbench.zh-CN.md。Copyright (C) 2026 Koimsurai，其他许可及署名见随附文件。
 "@ | Set-Content -LiteralPath (Join-Path $payload 'README.zh-CN.md') -Encoding utf8
 
+Add-Type -Path "$PSScriptRoot/../memory-bench/WindowDriver.cs"
 function Test-App([string]$Folder, [string]$Hash = $expected) {
     $exe = Join-Path $Folder 'arke.exe'
     if ((Get-FileHash -LiteralPath $exe).Hash -ne $Hash) { throw 'Executable mismatch' }
@@ -38,14 +39,17 @@ function Test-App([string]$Folder, [string]$Hash = $expected) {
     $p = Start-Process -FilePath $exe -ArgumentList '--version' -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Version check failed: $($p.ExitCode)" }
     $p = Start-Process -FilePath $exe -ArgumentList '--no-resident','--new-window',('"{0}"' -f $Folder) -WorkingDirectory $Folder -PassThru
+    # MainWindowHandle can point at an untitled helper after Refresh.
+    $driver = [WindowDriver]::new($p.Id)
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         Start-Sleep -Milliseconds 250
         $p.Refresh()
         if ($p.HasExited -or $timer.Elapsed.TotalSeconds -gt 90) { throw 'Application did not open a window' }
-    } until ($p.MainWindowHandle -ne 0)
+        $windows = $driver.Windows()
+    } until ($windows.Length -eq 1)
     Start-Sleep -Seconds 3
-    $null = $p.CloseMainWindow()
+    $driver.Close($windows[0])
     if (!$p.WaitForExit(30000)) { throw 'Application did not close' }
     if (!(Test-Path -LiteralPath (Join-Path $Folder 'data'))) { throw 'Profile directory missing' }
     Write-Host "Window smoke passed: $Folder"

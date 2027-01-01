@@ -11,6 +11,7 @@ on:
       - 'crates/**'
       - 'third_party/**'
       - 'tools/personal-build/**'
+      - 'tools/memory-bench/WindowDriver.cs'
       - '.github/actions/install-inno-setup/**'
       - '.github/workflows/personal-windows.yml'
       - 'docs/workbench.zh-CN.md'
@@ -59,9 +60,10 @@ jobs:
       - name: Build the last delivered personal version for the upgrade test
         shell: pwsh
         run: |
-          cargo build --manifest-path previous/Cargo.toml --target-dir target --release --locked -p arke-app --bin arke
+          # Both checkouts use the same crate versions. Never reuse the previous build's artifacts.
+          cargo build --manifest-path previous/Cargo.toml --target-dir previous/target --release --locked -p arke-app --bin arke
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Copy-Item target/release/arke.exe "$env:RUNNER_TEMP/previous.exe"
+          Copy-Item previous/target/release/arke.exe "$env:RUNNER_TEMP/previous.exe"
       - name: Build Windows x64 release
         run: cargo build --release --locked -p arke-app --bin arke
       - name: Package, test and encrypt for the designated recipient
