@@ -21,9 +21,11 @@ $null = New-Item -ItemType Directory -Path $outDir
 $csv = Join-Path $outDir 'samples.csv'
 if (!('WindowDriver' -as [type])) { Add-Type -Path "$PSScriptRoot/WindowDriver.cs" }
 if ($Scenario -eq 'AfterTools') {
+    if (!('HandleCounts' -as [type])) { Add-Type -Path "$PSScriptRoot/HandleCounts.cs" }
     . "$PSScriptRoot/cycles.ps1"
     $folderPath = Join-Path $outDir 'Pair'
     New-ComparisonSample $folderPath
+    Write-Host "Sample volume $([HandleCounts]::Volume($folderPath))"
 }
 # One private binary copy per build. Each round links to its copy next to fresh portable data.
 # Windows may still hold the image after the main window process exits.
@@ -80,6 +82,9 @@ function Measure-Window([string] $Kind, [int] $Round) {
         }
         Write-Host "$Kind round $Round private=$(Get-Middle $samples.PrivateBytes) workingSet=$(Get-Middle $samples.WorkingSet)"
         Write-Host "$Kind round $Round settled handles=$(Get-Middle $samples.Handles)"
+        if ($Scenario -eq 'AfterTools') {
+            Write-Host "$Kind round $Round settled objects $([HandleCounts]::Snapshot($process))"
+        }
         $samples | Export-Csv -LiteralPath $csv -Append
         [pscustomobject]@{
             Kind=$Kind; Round=$Round
