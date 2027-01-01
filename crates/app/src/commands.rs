@@ -216,6 +216,10 @@ macro_rules! command {
 }
 
 pub(crate) static COMMANDS: &[Command] = &[
+    command!(files "workbench_plan", WORKSPACE, [], crate::workspace::CompareTree),
+    command!(files "workbench_diff", WORKSPACE, [], crate::workspace::ShowTextDiff),
+    command!(files "workbench_rename", WORKSPACE, [], crate::workspace::AdvancedRename),
+    command!(files "workbench_pins", WORKSPACE, [], crate::workspace::WorkspacePins),
     command!(
         "command_palette",
         WORKSPACE,

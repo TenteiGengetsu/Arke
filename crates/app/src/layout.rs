@@ -103,6 +103,7 @@ pub(crate) enum Item {
     Sync,
     /// Compare folders, in split view.
     Compare,
+    Workbench,
     Preview,
     Split,
     Home,
@@ -139,6 +140,7 @@ impl Region {
                 Item::View,
                 Item::Sync,
                 Item::Compare,
+                Item::Workbench,
                 Item::Preview,
                 Item::Split,
             ],
@@ -202,7 +204,7 @@ impl Area {
 
 impl Item {
     /// Every item.
-    pub(crate) const ALL: [Self; 26] = [
+    pub(crate) const ALL: [Self; 27] = [
         Self::Back,
         Self::Forward,
         Self::Refresh,
@@ -220,6 +222,7 @@ impl Item {
         Self::View,
         Self::Sync,
         Self::Compare,
+        Self::Workbench,
         Self::Preview,
         Self::Split,
         Self::Home,
@@ -251,6 +254,7 @@ impl Item {
             Self::View => "view",
             Self::Sync => "sync",
             Self::Compare => "compare",
+            Self::Workbench => "workbench",
             Self::Preview => "preview",
             Self::Split => "split",
             Self::Home => "home",
@@ -277,9 +281,13 @@ impl Item {
             | Self::Copy
             | Self::Rename
             | Self::Delete => Region::PaneActions,
-            Self::Sort | Self::View | Self::Sync | Self::Compare | Self::Preview | Self::Split => {
-                Region::PaneTools
-            }
+            Self::Sort
+            | Self::View
+            | Self::Sync
+            | Self::Compare
+            | Self::Workbench
+            | Self::Preview
+            | Self::Split => Region::PaneTools,
             Self::Home
             | Self::Favorites
             | Self::RecycleBin
@@ -325,6 +333,7 @@ impl Item {
             Self::View => t!("layout.view"),
             Self::Sync => t!("compare.sync_tip"),
             Self::Compare => t!("compare.compare_tip"),
+            Self::Workbench => "文件工具".into(),
             Self::Preview => t!("layout.preview"),
             Self::Split => t!("layout.split"),
             Self::Home => t!("home.title"),
@@ -384,6 +393,7 @@ impl Item {
             | "view-options" => Self::View,
             "toggle-sync" => Self::Sync,
             "toggle-compare" => Self::Compare,
+            "workbench-tools" => Self::Workbench,
             "toggle-preview" => Self::Preview,
             "toggle-split" => Self::Split,
             _ => return None,
@@ -1140,7 +1150,15 @@ mod tests {
         );
         assert_eq!(
             keys(&order(Region::PaneTools, &s)),
-            ["sort", "view", "sync", "compare", "split", "preview"]
+            [
+                "sort",
+                "view",
+                "sync",
+                "compare",
+                "workbench",
+                "split",
+                "preview"
+            ]
         );
     }
 
@@ -1305,7 +1323,15 @@ mod tests {
         move_among(&mut s, Item::NewFolder, &actions, KeyMove::Earlier);
         assert_eq!(
             keys(&order(Region::PaneTools, &s)),
-            ["split", "sort", "view", "sync", "compare", "preview"]
+            [
+                "split",
+                "sort",
+                "view",
+                "sync",
+                "compare",
+                "workbench",
+                "preview"
+            ]
         );
         assert_eq!(
             keys(&order(Region::PaneActions, &s))[..2],

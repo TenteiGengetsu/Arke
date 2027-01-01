@@ -282,6 +282,7 @@ impl Workspace {
             .map(|view| view.read(cx).current_path().map(Path::to_path_buf))
             .collect();
         let last = views.len() - 1;
+        let pinned = self.command_pins(cx);
         for (i, view) in views.iter().enumerate() {
             let info = PaneInfo {
                 split,
@@ -295,6 +296,7 @@ impl Workspace {
                 synced,
                 syncable,
                 comparing,
+                pinned: pinned.clone(),
                 pair_toggles: beside && i == if split { last } else { in_use },
                 share: match (split, i) {
                     (false, _) => 1.,
@@ -447,7 +449,6 @@ impl Workspace {
             .h_full()
             .children(title_row)
             .children(self.tab_strip_under_bar(window, cx))
-            .child(self.workbench_bar(cx))
             .child(self.render_pane_area(window, cx))
             .into_any_element()
     }

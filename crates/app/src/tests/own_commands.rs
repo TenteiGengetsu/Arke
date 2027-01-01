@@ -443,17 +443,101 @@ fn workbench_windows_release_on_close(cx: &mut TestAppContext) {
         .map(gpui::AnyWindowHandle::window_id)
         .collect();
     for i in 0..50 {
-        click(cx, &format!("workbench-tool-{}", i % 4));
+        let tool = ["目录比较 · 同步预览", "文本差异", "高级改名", "工作区命令"][i % 4];
+        click(cx, "workbench-tools");
+        cx.run_until_parked();
+        assert_eq!(menu_labels(&view, cx).unwrap()[i % 4], tool);
+        popup_menus::highlight_row(cx, tool);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
         let windows = cx.cx.update(|cx| cx.windows());
         assert_eq!(windows.len(), ids.len() + 1);
         let panel = windows
             .into_iter()
             .find(|w| !ids.contains(&w.window_id()))
             .unwrap();
+        assert!(menu_labels(&view, cx).is_none());
         panel
             .update(&mut cx.cx, |_, w, _| w.remove_window())
             .unwrap();
         cx.run_until_parked();
         assert_eq!(cx.cx.update(|cx| cx.windows().len()), ids.len());
     }
+}
+
+#[gpui::test]
+fn workbench_menu_observes_file_kinds(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let root = if cfg!(windows) { r"C:\w" } else { "/w" };
+    fs.insert_dir(root, vec![file("a.txt", 1), file("b.txt", 2)]);
+    let (ws, cx) = setup_workspace(cx, fs, root);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(root));
+    right_click(&view, cx, Some(0));
+    let single = menu_labels(&view, cx).unwrap();
+    assert!(!single.iter().any(|l| l == "文本差异"));
+    assert!(single.iter().any(|l| l == "高级改名"));
+    cx.simulate_keystrokes("escape ctrl-a");
+    cx.run_until_parked();
+    right_click(&view, cx, Some(1));
+    let pair = menu_labels(&view, cx).unwrap();
+    assert!(pair.iter().any(|l| l == "文本差异"));
+}
+
+#[gpui::test]
+fn workbench_presets_tsv_and_edits_stay_in_preview(cx: &mut TestAppContext) {
+    use super::kit::{draw, drawn};
+    use gpui::VisualContext as _;
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap();
+    let path = disk.path().join("a.txt");
+    std::fs::write(&path, "original").unwrap();
+    let fs = FakeFs::new();
+    fs.insert_dir(root, vec![file("a.txt", 8)]);
+    let (ws, cx) = setup_workspace(cx, fs, root);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(root));
+    let main = cx.window_handle().window_id();
+    cx.simulate_keystrokes("ctrl-a");
+    cx.dispatch_action(crate::workspace::AdvancedRename);
+    cx.run_until_parked();
+    let window = cx
+        .cx
+        .update(|cx| cx.windows())
+        .into_iter()
+        .find(|w| w.window_id() != main)
+        .unwrap();
+    let mut tool = VisualTestContext::from_window(window, &cx.cx);
+    let tool = &mut tool;
+    click(tool, "workbench-field-4");
+    tool.simulate_input("test");
+    click(tool, "workbench-rename-save-preset");
+    assert_eq!(
+        settings(cx).other["workbench.rename.presets"]["test"][2][0],
+        "{name}_{n:03}"
+    );
+    tool.update(|_, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("a.txt\t译文.txt".into()));
+    });
+    click(tool, "workbench-rename-paste-tsv");
+    kit::draw_until(tool, "TSV preview", |cx| {
+        drawn(cx, "workbench-rename-exit-tsv") && drawn(cx, "edit")
+    });
+    click(tool, "edit");
+    click(tool, "workbench-field-5");
+    tool.simulate_keystrokes("ctrl-a");
+    tool.simulate_input("修正.txt");
+    click(tool, "workbench-rename-apply-edit");
+    kit::draw_until(tool, "corrected row", |cx| {
+        drawn(cx, "workbench-rename-clear-edits") && drawn(cx, "workbench-apply")
+    });
+    click(tool, "workbench-rename-load-preset");
+    draw(tool);
+    assert!(!drawn(tool, "workbench-rename-clear-edits"));
+    assert!(!drawn(tool, "workbench-rename-exit-tsv"));
+    assert!(!drawn(tool, "workbench-apply"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "original");
+    tool.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(cx.cx.update(|cx| cx.windows().len()), 1);
 }

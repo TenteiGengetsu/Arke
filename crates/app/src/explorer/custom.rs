@@ -33,6 +33,28 @@ impl Explorer {
             .collect()
     }
 
+    /// Only collect targets when a user actually pinned a command.
+    pub(super) fn workbench_pins(&self, cx: &mut App) -> Vec<(&'static str, String)> {
+        if self.pane.pinned.is_empty() || !self.display.bar.shows(crate::layout::Item::Workbench) {
+            return Vec::new();
+        }
+        let targets = self.menu_targets();
+        if !self.reaches_programs(&targets) {
+            return Vec::new();
+        }
+        let commands = &SettingsStore::global(cx).read(cx).settings.commands;
+        self.pane
+            .pinned
+            .iter()
+            .filter_map(|key| {
+                let command = find(commands, key)?;
+                command
+                    .suits(&targets)
+                    .then(|| (command.key(), command.name.clone()))
+            })
+            .collect()
+    }
+
     /// Whether programs can open `targets`, or the folder shown when there are none.
     fn reaches_programs(&self, targets: &[(PathBuf, bool)]) -> bool {
         let reached = |path: &Path| {

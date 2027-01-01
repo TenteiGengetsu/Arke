@@ -421,6 +421,9 @@ impl Workspace {
             SidebarAction::WorkspaceAuto { name, on } => {
                 self.set_workspace_auto(&name, !on, cx);
             }
+            SidebarAction::WorkspaceCommands => {
+                self.open_active_tool(crate::workspace::Tool::Pins, window, cx);
+            }
             SidebarAction::UpdateWorkspace(name) => self.update_workspace(&name, cx),
             SidebarAction::WorkspaceFirst { name, on } => {
                 Self::set_start_workspace((!on).then_some(name), cx);

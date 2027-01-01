@@ -130,7 +130,7 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         | A::TabToOtherSide(_)
         | A::TabBesideCurrent(_)
         | A::CopyTabToOtherSide(_) => Icon::Split,
-        A::TogglePinTab(_) => Icon::Pin,
+        A::TogglePinTab(_) | A::WorkspaceCommands => Icon::Pin,
         A::MoveToList(_) => Icon::ViewList,
         A::MoveToTiles(_) => Icon::ViewGrid,
         A::HidePlace(_) | A::HideHomePart(_) => Icon::EyeOff,
@@ -327,6 +327,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         | A::OpenUnsavedTabs { .. }
         | A::WorkspaceAuto { .. }
         | A::WorkspaceFirst { .. }
+        | A::WorkspaceCommands
         | A::UpdateWorkspace(_)
         | A::DeleteWorkspace(_)
         | A::DeleteUnsavedTabs
@@ -445,7 +446,10 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::OpenWorkspace { .. } | A::OpenUnsavedTabs { .. } | A::MoreWorkspaces => 19,
         // A workspace's own menu.
         A::WorkspaceWindow(_) => 30,
-        A::WorkspaceAuto { .. } | A::UpdateWorkspace(_) | A::WorkspaceFirst { .. } => 31,
+        A::WorkspaceCommands
+        | A::WorkspaceAuto { .. }
+        | A::UpdateWorkspace(_)
+        | A::WorkspaceFirst { .. } => 31,
         A::RenameWorkspace(_)
         | A::WorkspaceIcon(_)
         | A::DeleteWorkspace(_)

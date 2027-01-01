@@ -404,6 +404,7 @@ impl Explorer {
             // The same as the buttons in the pane row.
             C::ToggleSync => cx.emit(ExplorerEvent::ToggleSync),
             C::ToggleCompare => cx.emit(ExplorerEvent::ToggleCompare),
+            C::Workbench(tool) => cx.emit(ExplorerEvent::OpenWorkbench(tool, targets)),
             C::SetBackground => {
                 if let Some((path, false)) = targets.first().cloned() {
                     crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {

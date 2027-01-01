@@ -275,6 +275,14 @@ fn add_row(own: &OwnCommands, cx: &mut Context<SettingsPanel>) -> AnyElement {
             Some(row_desc(t!("owncmd.add_desc"))),
         ))
         .child(
+            Button::new("workbench-manage", "工作区命令")
+                .in_row()
+                .key_stop()
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(crate::workspace::WorkspacePins), cx);
+                }),
+        )
+        .child(
             Button::new("owncmd-add", t!("owncmd.add_button").into_owned())
                 .in_row()
                 .key_stop()

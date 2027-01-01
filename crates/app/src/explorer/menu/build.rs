@@ -272,6 +272,23 @@ impl Explorer {
         }
     }
 
+    /// Native popup, with the same menu focus, dismissal and keyboard handling as the file list.
+    pub(in crate::explorer) fn open_workbench_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_early_menu();
+        let targets = self.menu_targets();
+        let mut entries = workbench_entries(&targets, true);
+        decorate(&mut entries);
+        let menu = ContextMenu::new(position, entries, cx.focus_handle(), targets, Some(&**cx));
+        window.focus(&menu.focus, cx);
+        self.release_shell_menu();
+        self.show_menu(menu, window, cx);
+    }
+
     /// The menu for the selected items (or the folder background), with its Windows menu and
     /// pinned commands' sources asked for.
     fn make_context_menu(
@@ -339,7 +356,8 @@ impl Explorer {
             .first()
             .map_or_else(|| self.display_path(), |(p, _)| Some(p.as_path()));
         let off_disk = place.is_some_and(arke_core::site::off_disk);
-        let mut entries = if place.is_some_and(arke_core::archive_path::in_archive) {
+        let in_archive = place.is_some_and(arke_core::archive_path::in_archive);
+        let mut entries = if in_archive {
             let fixed = place.is_some_and(|place| self.fixed_archive(place).is_some());
             archive_menu(entries, fixed)
         } else if off_disk {
@@ -373,6 +391,13 @@ impl Explorer {
         // on, as the buttons show them (#474).
         if row.is_some_and(|row| row.toggles_folded()) && self.pane.pair_toggles {
             add_rows(&mut entries, self.dual_toggle_items());
+        }
+        if !off_disk && !in_archive {
+            let mut extra = workbench_entries(&targets, from_more);
+            if !extra.is_empty() {
+                extra.insert(0, MenuEntry::Separator);
+                add_rows(&mut entries, extra);
+            }
         }
         let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets, Some(&**cx));
         menu.timeline.made = asked;
@@ -1649,6 +1674,24 @@ pub(super) fn hide_entries(entries: Vec<MenuEntry>, hidden: &[String]) -> Vec<Me
         out.pop();
     }
     out
+}
+
+fn workbench_entries(targets: &[(PathBuf, bool)], all: bool) -> Vec<MenuEntry> {
+    use crate::workspace::Tool;
+    let mut entries = Vec::new();
+    for tool in [Tool::Plan, Tool::Diff, Tool::Rename, Tool::Pins] {
+        if all
+            || match tool {
+                Tool::Plan => matches!(targets, [] | [(_, true)] | [(_, true), (_, true)]),
+                Tool::Diff => matches!(targets, [(_, false), (_, false)]),
+                Tool::Rename => !targets.is_empty(),
+                Tool::Pins => false,
+            }
+        {
+            entries.push(item(tool.title(), KEYED, MenuCommand::Workbench(tool)));
+        }
+    }
+    entries
 }
 
 /// The user's own commands `rows` (key and name, `Explorer::custom_rows`) as built: right above

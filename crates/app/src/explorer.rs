@@ -32,7 +32,7 @@ pub(crate) use menu::{
 };
 pub(crate) mod ahead;
 mod asked_sizes;
-mod backdrop;
+pub(crate) mod backdrop;
 mod bar_layout;
 mod bin_ask;
 mod bitrate;
@@ -341,6 +341,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     view::toasts::bind_keys(cx);
     view::list::bind_failed_keys(cx);
     crate::properties::bind_keys(cx);
+    crate::workspace::workbench::bind_keys(cx);
     bind_steps("FileList", cx);
     let list = Some("FileList");
     cx.bind_keys([
@@ -838,6 +839,7 @@ pub(crate) enum ExplorerEvent {
     ToggleSync,
     /// Dual pane: compare the two folders, or stop comparing.
     ToggleCompare,
+    OpenWorkbench(crate::workspace::Tool, Vec<(PathBuf, bool)>),
     /// Dual pane: select what the comparison marked, in both panes.
     SelectDifferences,
     /// F2 with nothing to rename in the list while a drive or network place is open: the
@@ -902,6 +904,8 @@ pub(crate) struct PaneInfo {
     /// Dual pane: the sync and compare toggles go in this pane's context bar. They act on the
     /// pair, so a split tab draws them once (the rightmost pane), not once per side.
     pub(crate) pair_toggles: bool,
+    /// Ordered command IDs for this workspace. Targets stay in the pane.
+    pub(crate) pinned: Vec<&'static str>,
 }
 
 impl Default for PaneInfo {
@@ -918,6 +922,7 @@ impl Default for PaneInfo {
             synced: false,
             syncable: false,
             comparing: false,
+            pinned: Vec::new(),
             pair_toggles: false,
         }
     }

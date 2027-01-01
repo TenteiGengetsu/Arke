@@ -414,6 +414,10 @@ menu_entries! {
         C::EditAddress => plain().glyph(Icon::Rename).id("focus_path_bar"),
         C::ToggleSync => plain().glyph(Icon::Link).id("toggle_sync_browsing"),
         C::ToggleCompare => plain().glyph(Icon::Compare).id("compare_folders"),
+        C::Workbench(crate::workspace::Tool::Plan) => plain().glyph(Icon::Compare).id("workbench_plan").local(),
+        C::Workbench(crate::workspace::Tool::Diff) => plain().glyph(Icon::ViewList).id("workbench_diff").local(),
+        C::Workbench(crate::workspace::Tool::Rename) => plain().glyph(Icon::Rename).id("workbench_rename").local(),
+        C::Workbench(crate::workspace::Tool::Pins) => plain().glyph(Icon::Pin).id("workbench_pins"),
         C::Custom(_) => plain().glyph(Icon::Bolt),
         C::DropCancel
         | C::CollapseAllGroups

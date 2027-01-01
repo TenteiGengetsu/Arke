@@ -169,6 +169,10 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::new_window))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::edit_layout))
+            .on_action(cx.listener(|this, _: &super::CompareTree, window, cx| this.open_active_tool(super::Tool::Plan, window, cx)))
+            .on_action(cx.listener(|this, _: &super::ShowTextDiff, window, cx| this.open_active_tool(super::Tool::Diff, window, cx)))
+            .on_action(cx.listener(|this, _: &super::AdvancedRename, window, cx| this.open_active_tool(super::Tool::Rename, window, cx)))
+            .on_action(cx.listener(|this, _: &super::WorkspacePins, window, cx| this.open_active_tool(super::Tool::Pins, window, cx)))
             .on_action(cx.listener(Self::read_status_line))
             .on_action(cx.listener(Self::show_shelf))
             .on_action(cx.listener(|this, _: &ShelfCopyHere, _, cx| {

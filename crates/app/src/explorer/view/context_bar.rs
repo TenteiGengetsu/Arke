@@ -367,6 +367,44 @@ impl Explorer {
             .children(buttons)
     }
 
+    fn push_workbench_tools(
+        &self,
+        fold: &RowLayout,
+        pins: &[(&'static str, String)],
+        tools: &mut Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) {
+        if fold.tools == fold::Tools::All {
+            for &(key, ref name) in pins {
+                let pin = super::buttons::ghost_button(
+                    key,
+                    Icon::Terminal,
+                    true,
+                    name,
+                    cx.listener(move |this, _, w, cx| {
+                        this.on_run_custom(&crate::custom_commands::RunCustomCommand(key), w, cx);
+                    }),
+                );
+                tools.push(
+                    div()
+                        .debug_selector(move || format!("workbench-{key}"))
+                        .child(pin)
+                        .into_any_element(),
+                );
+            }
+        }
+        let tools_button = super::buttons::ghost_button(
+            "workbench-tools",
+            Icon::Bolt,
+            true,
+            "文件工具 · 目录比较、文本差异、高级改名与工作区命令",
+            cx.listener(|this, e: &ClickEvent, w, cx| {
+                this.open_workbench_menu(e.position(), w, cx);
+            }),
+        );
+        tools.push(self.bar_item(Item::Workbench, tools_button, cx));
+    }
+
     /// View tools: sort, details/icons/columns with the view options flyout, synchronized
     /// browsing and compare (split view), preview pane, split, in the order arranged and without
     /// the hidden ones (`layout.rs`). Sort, the switcher and the dual pane toggles fold as `fold`
@@ -377,6 +415,7 @@ impl Explorer {
     pub(in crate::explorer) fn render_view_controls(
         &self,
         fold: &RowLayout,
+        pins: &[(&'static str, String)],
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -415,6 +454,9 @@ impl Explorer {
                 Item::Compare if shown && self.pane.pair_toggles && !fold.toggles_folded() => {
                     let compare = self.render_compare_toggle(cx);
                     tools.push(self.bar_item(Item::Compare, compare, cx));
+                }
+                Item::Workbench if shown && !fold.toggles_folded() => {
+                    self.push_workbench_tools(fold, pins, &mut tools, cx);
                 }
                 Item::Preview if shown => {
                     let preview = preview_button(self.display.preview_pane, cx);
@@ -746,7 +788,12 @@ impl Explorer {
     /// the last frame: their sum doesn't change with what they show, so the choice settles at
     /// once. With nothing selected the info stays as wide as it was drawn. Before the row was
     /// laid out, the pane's width decides between everything and everything folded.
-    pub(in crate::explorer) fn row_layout(&self, selecting: bool, window: &Window) -> RowLayout {
+    pub(in crate::explorer) fn row_layout(
+        &self,
+        selecting: bool,
+        window: &Window,
+        pins: usize,
+    ) -> RowLayout {
         let info = if selecting {
             let peer = self.peer_target();
             let order = self.selection_order();
@@ -793,7 +840,13 @@ impl Explorer {
             } else {
                 f32::from(view + theme::s_4())
             },
-            toggles: f32::from(toggles),
+            pins: f32::from(toggle) * pins as f32,
+            toggles: f32::from(toggles)
+                + if bar.shows(Item::Workbench) {
+                    f32::from(toggle)
+                } else {
+                    0.
+                },
             more: f32::from(theme::h_ctl_sm() + theme::s_4()),
             info,
         };

@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! On-demand tools. Only the entry buttons and command IDs live on the folder page.
-use super::Workspace;
+//! On-demand tools. Only pinned command IDs live in the pane.
+mod forms;
+mod view;
+use super::{TooltipBelowExt as _, Workspace};
+use crate::a11y::A11yExt as _;
+use crate::assets::Icon;
+use crate::components::{Button, ButtonVariant, Checkbox, IconButton, Segmented, segment};
+use crate::keynav::KeyStop as _;
 use crate::{
     components::field,
-    custom_commands::RunCustomCommand,
     explorer::{Explorer, Services, ops::JobEnv},
     settings::SettingsStore,
     shell::{FileId, FileOp, OpOutcome},
@@ -21,6 +26,7 @@ use gpui::{
     UniformListScrollHandle, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
     uniform_list,
 };
+use gpui::{FocusHandle, KeyBinding, Subscription, WeakEntity};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -28,45 +34,54 @@ use std::{
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
+use view::{action, column, hint};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Tool {
+gpui::actions!(workbench, [CloseTool, NextToolControl, PrevToolControl]);
+pub(crate) fn bind_keys(cx: &mut App) {
+    let scope = Some("Workbench");
+    cx.bind_keys([
+        KeyBinding::new("escape", CloseTool, scope),
+        KeyBinding::new("ctrl-w", CloseTool, scope),
+        KeyBinding::new("tab", NextToolControl, scope),
+        KeyBinding::new("shift-tab", PrevToolControl, scope),
+    ]);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Tool {
     Plan,
     Diff,
     Rename,
     Pins,
 }
 impl Tool {
-    fn title(self) -> &'static str {
+    pub(crate) const fn title(self) -> &'static str {
         match self {
             Self::Plan => "目录比较 · 同步预览",
             Self::Diff => "文本差异",
             Self::Rename => "高级改名",
-            Self::Pins => "工作区按钮",
+            Self::Pins => "工作区命令",
         }
     }
 }
-fn row() -> Div {
-    div().flex().flex_none().items_center().gap_2().min_w_0()
-}
-fn button<T: 'static>(
-    label: impl Into<SharedString>,
-    cx: &Context<T>,
-    f: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
-) -> AnyElement {
-    let label = label.into();
+const DIRECTION_W: f32 = 76.;
+const STATE_W: f32 = 94.;
+const SIZE_W: f32 = 106.;
+const ACTION_W: f32 = 88.;
+fn plan_slot(width: f32) -> Div {
     div()
-        .id(label.clone())
+        .flex()
+        .items_center()
         .flex_none()
-        .cursor_pointer()
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .bg(theme::surface())
-        .hover(|s| s.bg(theme::here_fill()))
-        .child(label)
-        .on_click(cx.listener(move |this, _, w, cx| f(this, w, cx)))
-        .into_any_element()
+        .w(theme::scaled_px(width))
+}
+fn row() -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(theme::s_8())
+        .min_w_0()
 }
 fn save(key: String, value: Value, cx: &mut App) {
     SettingsStore::global(cx).update(cx, |s, cx| {
@@ -99,80 +114,129 @@ impl Workspace {
             |name| format!("workbench.pins.{name}"),
         )
     }
-    pub(super) fn workbench_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut bar = row()
-            .id("workbench-tools")
-            .debug_selector(|| "workbench-tools".into())
-            .overflow_x_scroll()
-            .px_2()
-            .py_1()
-            .text_size(theme::fs_13());
-        for (i, tool) in [Tool::Plan, Tool::Diff, Tool::Rename, Tool::Pins]
-            .into_iter()
-            .enumerate()
-        {
-            bar = bar.child(
-                div()
-                    .debug_selector(move || format!("workbench-tool-{i}"))
-                    .child(button(tool.title(), cx, move |this, _, cx| {
-                        this.open_tool(tool, cx);
-                    })),
-            );
+    pub(super) fn command_pins(&self, cx: &mut App) -> Vec<&'static str> {
+        let settings = &SettingsStore::global(cx).read(cx).settings;
+        if settings.commands.is_empty() {
+            return Vec::new();
         }
-        let pinned = pins(&self.pin_key(cx), cx);
-        if !pinned.is_empty() {
-            let view = self.active_view().clone();
-            let targets = view.read(cx).menu_targets();
-            let commands = view.update(cx, |e, cx| e.custom_rows(&targets, cx));
-            for id in pinned {
-                if let Some(&(key, ref name)) = commands.iter().find(|(key, _)| *key == id) {
-                    bar = bar.child(
-                        div()
-                            .id(key)
-                            .debug_selector(move || format!("workbench-{key}"))
-                            .child(button(name.clone(), cx, move |ws, w, cx| {
-                                ws.active_view().clone().update(cx, |e, cx| {
-                                    e.on_run_custom(&RunCustomCommand(key), w, cx);
-                                });
-                            })),
-                    );
-                }
-            }
-        }
-        bar.into_any_element()
+        let Some(ids) = settings
+            .other
+            .get(&self.pin_key(cx))
+            .and_then(Value::as_array)
+        else {
+            return Vec::new();
+        };
+        ids.iter()
+            .filter_map(Value::as_str)
+            .filter_map(|id| crate::custom_commands::find(&settings.commands, id))
+            .map(crate::custom_commands::CustomCommand::key)
+            .collect()
     }
-    fn open_tool(&self, tool: Tool, cx: &mut Context<Self>) {
-        let active = self.active_view().read(cx);
-        let root = active.current_path().map_or_default(Path::to_owned);
-        let mut paths: Vec<_> = active.menu_targets().into_iter().map(|(p, _)| p).collect();
+
+    pub(super) fn open_active_tool(&self, tool: Tool, window: &Window, cx: &mut Context<Self>) {
+        let view = self.active_view();
+        let targets = if matches!(tool, Tool::Pins) {
+            Vec::new()
+        } else {
+            view.read(cx).menu_targets()
+        };
+        self.open_tool(tool, view, &targets, window, cx);
+    }
+
+    pub(super) fn open_tool(
+        &self,
+        tool: Tool,
+        view: &Entity<Explorer>,
+        targets: &[(PathBuf, bool)],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = view.read(cx).current_path().map_or_default(Path::to_owned);
         let mut pair = [PathBuf::new(), PathBuf::new()];
-        for (i, spot) in self.shown().spots().enumerate() {
-            let e = self.view_at(spot).read(cx);
-            if tool == Tool::Diff {
-                if let [(p, false)] = e.menu_targets().as_slice() {
-                    pair[i].clone_from(p);
+        let mut paths = Vec::new();
+        match (tool, targets) {
+            (Tool::Diff, [(left, false), (right, false)])
+            | (Tool::Plan, [(left, true), (right, true)]) => pair = [left.clone(), right.clone()],
+            (Tool::Plan | Tool::Diff, _) => {
+                for (i, spot) in self.shown().spots().enumerate() {
+                    let e = self.view_at(spot).read(cx);
+                    if tool == Tool::Diff {
+                        if let [(p, false)] = e.menu_targets().as_slice() {
+                            pair[i].clone_from(p);
+                        }
+                    } else if let Some(dir) = e.current_path() {
+                        dir.clone_into(&mut pair[i]);
+                    }
                 }
-            } else if let Some(dir) = e.current_path() {
-                dir.clone_into(&mut pair[i]);
+                if !self.shown().is_two()
+                    && let [(folder, true)] = targets
+                    && tool == Tool::Plan
+                {
+                    pair[0].clone_from(folder);
+                }
             }
-        }
-        if tool == Tool::Diff && paths.len() == 2 {
-            pair = [paths.remove(0), paths.remove(0)];
-        }
-        if tool != Tool::Rename {
-            paths.clear();
+            (Tool::Rename, _) => paths.extend(targets.iter().map(|(p, _)| p.clone())),
+            (Tool::Pins, _) => {}
         }
         Panel::open(
-            tool,
-            self.services.clone(),
-            self.pin_key(cx),
-            root,
-            paths,
-            pair,
+            Opening {
+                tool,
+                services: self.services.clone(),
+                pin_key: self.pin_key(cx),
+                root,
+                paths,
+                pair,
+                workspace: cx.weak_entity(),
+                owner: window.window_handle(),
+            },
+            window,
             cx,
         );
     }
 }
+
+struct Opening {
+    tool: Tool,
+    services: Services,
+    pin_key: String,
+    root: PathBuf,
+    paths: Vec<PathBuf>,
+    pair: [PathBuf; 2],
+    workspace: WeakEntity<Workspace>,
+    owner: gpui::AnyWindowHandle,
+}
+
+#[derive(Default)]
+struct Summary {
+    files: usize,
+    dirs: usize,
+    bytes: u128,
+}
+
+impl Summary {
+    fn add(&mut self, c: &scan::Difference) {
+        if c.dir != Direction::Skip {
+            self.files += usize::from(!c.directory);
+            self.dirs += usize::from(c.directory);
+            self.bytes += u128::from(c.bytes());
+        }
+    }
+    fn cycle(&mut self, c: &mut scan::Difference) {
+        use Direction::{Skip, ToLeft, ToRight};
+        if c.dir != Skip {
+            self.files -= usize::from(!c.directory);
+            self.dirs -= usize::from(c.directory);
+            self.bytes -= u128::from(c.bytes());
+        }
+        c.dir = match c.dir {
+            Skip if c.allows(ToRight) => ToRight,
+            Skip | ToRight if c.allows(ToLeft) => ToLeft,
+            _ => Skip,
+        };
+        self.add(c);
+    }
+}
+
 const PRESETS: &str = "workbench.rename.presets";
 #[derive(PartialEq, Eq)]
 enum Activity {
@@ -180,7 +244,45 @@ enum Activity {
     Reading,
     Writing,
 }
+enum Outcome {
+    Empty,
+    Cancelled,
+    Failed,
+    Plan(Summary),
+    Renamable,
+}
+
+// Release driver buffers once after a burst of tool windows.
+// Reopening a tool cancels the pending request. No list or window is retained.
+#[cfg(windows)]
+struct PendingRelease {
+    _task: gpui::Task<()>,
+}
+#[cfg(windows)]
+impl gpui::Global for PendingRelease {}
+
+#[cfg(windows)]
+fn release_after_close(cx: &mut App) {
+    cx.defer(|cx| {
+        if cx.windows().iter().any(|w| w.downcast::<Panel>().is_some()) {
+            return;
+        }
+        let delay = cx.background_executor().timer(Duration::from_secs(2));
+        let task = cx.background_spawn(async move {
+            delay.await;
+            gpui_windows::trim_unused_gpu_buffers();
+        });
+        cx.set_global(PendingRelease { _task: task });
+    });
+}
+
 struct Panel {
+    focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+    workspace: WeakEntity<Workspace>,
+    owner: gpui::AnyWindowHandle,
+    outcome: Outcome,
+    title_count: Option<usize>,
     tool: Tool,
     services: Services,
     pin_key: String,
@@ -208,7 +310,7 @@ struct Panel {
     revision: usize,
 }
 enum Output {
-    Plan(Vec<scan::Difference>),
+    Plan(Vec<scan::Difference>, Summary),
     Diff(text::Page),
     Preview(batch::Preview, HashMap<PathBuf, FileId>),
     Written(batch::Changes, HashMap<PathBuf, FileId>),
@@ -219,27 +321,78 @@ impl Drop for Panel {
     }
 }
 impl Panel {
-    fn open(
-        tool: Tool,
-        services: Services,
-        pin_key: String,
-        root: PathBuf,
-        paths: Vec<PathBuf>,
-        pair: [PathBuf; 2],
-        cx: &mut App,
-    ) {
-        let bounds = Bounds::centered(None, size(px(1040.), px(660.)), cx);
+    fn open(open: Opening, source: &Window, cx: &mut App) {
+        let Opening {
+            tool,
+            services,
+            pin_key,
+            root,
+            paths,
+            pair,
+            workspace,
+            owner,
+        } = open;
+        #[cfg(windows)]
+        if cx.has_global::<PendingRelease>() {
+            cx.remove_global::<PendingRelease>();
+        }
+        let display = source.display(cx);
+        let display_id = display.as_ref().map(|d| d.id());
+        let mut extent = match tool {
+            Tool::Pins => size(theme::scaled_px(660.), theme::scaled_px(480.)),
+            _ => size(theme::scaled_px(1000.), theme::scaled_px(640.)),
+        };
+        if let Some(screen) = display {
+            let room = screen.bounds().size;
+            extent.width = extent.width.min(room.width - px(36.));
+            extent.height = extent.height.min(room.height - px(80.));
+        }
+        let bounds = Bounds::centered(display_id, extent, cx);
         let result = cx.open_window(
             WindowOptions {
+                display_id,
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
                     title: Some(tool.title().into()),
+                    appears_transparent: true,
                     ..Default::default()
                 }),
+                window_decorations: Some(crate::chrome::DECORATIONS),
+                focus: true,
+                app_id: crate::app_windows::window_app_id(),
+                window_min_size: Some(size(
+                    theme::scaled_px(570.).min(extent.width),
+                    theme::scaled_px(390.).min(extent.height),
+                )),
+                window_background: if theme::mica() {
+                    gpui::WindowBackgroundAppearance::MicaBackdrop
+                } else {
+                    gpui::WindowBackgroundAppearance::Opaque
+                },
                 ..Default::default()
             },
             move |window, cx| {
+                if let Some(hwnd) = crate::shell::window_ref(window) {
+                    crate::platform::sys::label_app_window(hwnd);
+                }
+                crate::workspace::apply_theme(window, cx);
                 cx.new(|cx: &mut Context<Self>| {
+                    let focus = cx.focus_handle();
+                    window.focus(&focus, cx);
+                    let store = SettingsStore::global(cx);
+                    let subscriptions = vec![
+                        #[cfg(windows)]
+                        cx.on_release(|_, cx| release_after_close(cx)),
+                        cx.observe_window_appearance(window, |_, w, cx| {
+                            crate::workspace::apply_theme(w, cx);
+                            w.refresh();
+                        }),
+                        cx.observe_in(&store, window, |_, _, w, cx| {
+                            crate::workspace::apply_theme(w, cx);
+                            cx.notify();
+                        }),
+                        cx.observe_window_activation(window, |_, _, cx| cx.notify()),
+                    ];
                     let weak = cx.weak_entity();
                     window.on_window_should_close(cx, move |_, cx| {
                         weak.upgrade()
@@ -266,7 +419,7 @@ impl Panel {
                         .into_iter()
                         .enumerate()
                         .map(|(i, (hint, value))| {
-                            let input = cx.new(|cx| TextInput::new(hint, cx));
+                            let input = cx.new(|cx| TextInput::new(hint, cx).key_stop());
                             input.update(cx, |v, cx| v.set_text(value, cx));
                             cx.subscribe(&input, move |this, _, ev: &InputEvent, cx| {
                                 if matches!(ev, InputEvent::Changed) && i < 4 {
@@ -279,6 +432,12 @@ impl Panel {
                         })
                         .collect();
                     let mut panel = Self {
+                        _subscriptions: subscriptions,
+                        focus,
+                        workspace,
+                        owner,
+                        outcome: Outcome::Empty,
+                        title_count: None,
                         tool,
                         services,
                         pin_key,
@@ -318,6 +477,7 @@ impl Panel {
     }
     fn invalidate(&mut self) {
         self.revision += 1;
+        self.outcome = Outcome::Empty;
         self.preview = None;
         self.page = None;
         self.page_no = 0;
@@ -337,20 +497,7 @@ impl Panel {
     fn pair(&self, cx: &App) -> [PathBuf; 2] {
         std::array::from_fn(|i| self.value(i, cx).into())
     }
-    fn run(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(&Progress) -> Result<Output, String> + Send + 'static,
-    ) {
-        self.progress = Arc::default();
-        if self.activity == Activity::Idle {
-            self.activity = Activity::Reading;
-        }
-        self.message.clear();
-        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
-        let p = Arc::clone(&self.progress);
-        let rev = self.revision;
-        let task = cx.background_spawn(async move { work(&p) });
+    fn report_progress(&self, cx: &mut Context<Self>) {
         if self.tool == Tool::Plan {
             let token = Arc::clone(&self.progress);
             cx.spawn(async move |weak, cx| {
@@ -371,6 +518,23 @@ impl Panel {
             })
             .detach();
         }
+    }
+
+    fn run(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&Progress) -> Result<Output, String> + Send + 'static,
+    ) {
+        self.progress = Arc::default();
+        if self.activity == Activity::Idle {
+            self.activity = Activity::Reading;
+        }
+        self.message.clear();
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        let p = Arc::clone(&self.progress);
+        let rev = self.revision;
+        let task = cx.background_spawn(async move { work(&p) });
+        self.report_progress(cx);
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |this, cx| {
@@ -380,12 +544,13 @@ impl Panel {
                     return;
                 }
                 match result {
-                    Ok(Output::Plan(changes)) => {
+                    Ok(Output::Plan(changes, summary)) => {
                         this.message = format!(
                             "已检查 {} 项，差异或跳过 {} 项",
                             this.progress.seen.load(Ordering::Relaxed),
                             changes.len()
                         );
+                        this.outcome = Outcome::Plan(summary);
                         this.changes = changes;
                     }
                     Ok(Output::Diff(page)) => {
@@ -407,6 +572,16 @@ impl Panel {
                                 .count(),
                             preview.notes.len()
                         );
+                        if preview.notes.is_empty()
+                            && preview.rows.iter().all(|r| r.problem.is_empty())
+                            && preview.rows.iter().any(|r| {
+                                r.path
+                                    .file_name()
+                                    .is_some_and(|n| n != std::ffi::OsStr::new(&r.new_name))
+                            })
+                        {
+                            this.outcome = Outcome::Renamable;
+                        }
                         this.preview = Some(preview);
                     }
                     Ok(Output::Written(undo, ids)) => {
@@ -418,9 +593,18 @@ impl Panel {
                         }
                         .into();
                         this.undo = undo;
+                        this.outcome = Outcome::Empty;
                         this.preview = None;
                     }
-                    Err(e) => this.message = e,
+                    Err(e) => {
+                        this.outcome = if this.progress.stop.load(Ordering::Relaxed) {
+                            Outcome::Cancelled
+                        } else {
+                            Outcome::Failed
+                        };
+                        this.preview = None;
+                        this.message = e;
+                    }
                 }
             });
         })
@@ -445,12 +629,20 @@ impl Panel {
                 include: self.value(2, cx),
                 exclude: self.value(3, cx),
             };
-            self.changes = vec![];
-            self.run(cx, move |p| scan::scan(&pair, &opts, p).map(Output::Plan));
+            self.invalidate();
+            self.run(cx, move |p| {
+                let changes = scan::scan(&pair, &opts, p)?;
+                let mut summary = Summary::default();
+                for change in &changes {
+                    summary.add(change);
+                }
+                Ok(Output::Plan(changes, summary))
+            });
         } else {
             let shell = Arc::clone(&self.services.shell);
             let page = self.page_no;
             self.page = None;
+            self.outcome = Outcome::Empty;
             self.run(cx, move |p| {
                 text::compare(&pair, page, p, &|bytes| shell.decode_ansi(bytes)).map(Output::Diff)
             });
@@ -628,237 +820,6 @@ impl Panel {
         }
         cx.notify();
     }
-    fn pin_controls(&self, cx: &mut Context<Self>) -> Div {
-        let pinned = pins(&self.pin_key, cx);
-        let mut body = div().flex().flex_col().gap_2().child(format!(
-            "{}  ·  在设置中创建命令，按固定顺序显示。",
-            self.pin_key
-                .strip_prefix("workbench.pins.")
-                .unwrap_or("未命名工作区")
-        ));
-        let store = SettingsStore::global(cx);
-        for command in &store.read(cx).settings.commands {
-            let id = command.key();
-            let text = if pinned.iter().any(|s| s == id) {
-                "取消固定"
-            } else {
-                "固定"
-            };
-            body = body.child(
-                row()
-                    .id(id)
-                    .child(button(text, cx, move |this, _, cx| {
-                        let mut ids = pins(&this.pin_key, cx);
-                        if ids.iter().any(|s| s == id) {
-                            ids.retain(|s| s != id);
-                        } else {
-                            ids.push(id.to_owned());
-                        }
-                        save(this.pin_key.clone(), json!(ids), cx);
-                        cx.notify();
-                    }))
-                    .child(command.name.clone()),
-            );
-        }
-        body
-    }
-    fn rename_controls(&self, w: &Window, cx: &mut Context<Self>) -> Div {
-        let mut body = div().flex().flex_col().gap_2().child(format!(
-            "{}  ·  已选 {} 项  ·  逐行修正优先于 TSV 和规则",
-            self.root.display(),
-            self.paths.len()
-        ));
-        if !self.undo.is_empty() {
-            return body.child(button("撤销本批改名", cx, |s, w, cx| {
-                s.write(true, w, cx);
-            }));
-        }
-        let mut modes = row();
-        for (i, label) in ["模板", "普通替换", "正则替换", "小写", "大写", "首字母大写"]
-            .iter()
-            .enumerate()
-        {
-            modes = modes.child(button(
-                mark(self.mode == i && self.tsv.is_none(), label),
-                cx,
-                move |s, _, cx| {
-                    s.invalidate();
-                    s.tsv = None;
-                    s.mode = i;
-                    cx.notify();
-                },
-            ));
-        }
-        body = body.child(
-            modes.child(button(mark(self.ext, "含扩展名"), cx, |s, _, cx| {
-                s.invalidate();
-                s.ext = !s.ext;
-                cx.notify();
-            })),
-        );
-        let input = |i| field(&self.inputs[i], w, cx).flex_1().min_w_0();
-        if self.tsv.is_some() {
-            body = body.child(
-                "当前使用剪贴板 TSV · 原相对路径 + Tab + 新文件名（含扩展名）。选择上方规则退出。",
-            );
-        } else if self.mode == 0 {
-            body = body
-                .child(
-                    row()
-                        .child(input(0))
-                        .child("起始")
-                        .child(field(&self.inputs[2], w, cx).w(px(90.)))
-                        .child("步长")
-                        .child(field(&self.inputs[3], w, cx).w(px(90.))),
-                )
-                .child("{name}  {name:2:3}  {parent}  {n:03}  {date}  {created}  {today}  {ext}");
-        } else if self.mode < 3 {
-            body = body.child(row().child(input(0)).child("→").child(input(1)));
-        }
-        let mut actions = row()
-            .child(input(4))
-            .child(button("保存规则", cx, |s, _, cx| s.preset(true, cx)))
-            .child(button("载入", cx, |s, _, cx| s.preset(false, cx)))
-            .child(button("粘贴 TSV", cx, |s, _, cx| {
-                if let Some(tsv) = cx.read_from_clipboard().and_then(|clip| clip.text()) {
-                    s.tsv = Some(Arc::new(tsv));
-                    s.preview(cx);
-                } else {
-                    s.message = "剪贴板中没有文本".into();
-                    cx.notify();
-                }
-            }))
-            .child(button("预览", cx, |s, _, cx| s.preview(cx)));
-        if !self.edits.is_empty() {
-            actions = actions.child(button("清空修正", cx, |s, _, cx| {
-                s.edits.clear();
-                s.editing = None;
-                s.preview(cx);
-            }));
-        }
-        if self.preview.is_some() && self.editing.is_none() {
-            actions = actions.child(button("执行改名", cx, |s, w, cx| s.write(false, w, cx)));
-        }
-        body = body.child(actions);
-        if let Some(path) = &self.editing {
-            body = body.child(
-                row()
-                    .child(
-                        path.file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned(),
-                    )
-                    .child(input(5))
-                    .child(button("应用修正", cx, |s, _, cx| {
-                        if let Some(path) = s.editing.take() {
-                            s.edits.insert(path, s.value(5, cx));
-                            s.preview(cx);
-                        }
-                    }))
-                    .child(button("取消修正", cx, |s, _, cx| {
-                        s.editing = None;
-                        cx.notify();
-                    })),
-            );
-        }
-        body
-    }
-    fn compare_controls(&self, w: &Window, cx: &mut Context<Self>) -> Div {
-        let input = |i| field(&self.inputs[i], w, cx).flex_1().min_w_0();
-        let mut body = div().flex().flex_col().gap_2().child(
-            row()
-                .child("左")
-                .child(input(0))
-                .child("右")
-                .child(input(1))
-                .child(button("比较", cx, |s, _, cx| s.compare(cx))),
-        );
-        if self.tool == Tool::Plan {
-            let mut n = 0;
-            let mut dirs = 0;
-            let mut size = 0;
-            for change in &self.changes {
-                if change.dir != Direction::Skip {
-                    if change.directory {
-                        dirs += 1;
-                    } else {
-                        n += 1;
-                    }
-                    size += change.bytes();
-                }
-            }
-            body = body.child(row().child(input(2)).child(input(3))).child(
-                row()
-                    .child(button(
-                        mark(self.recursive, "含子目录"),
-                        cx,
-                        |s, _, cx| {
-                            s.recursive = !s.recursive;
-                            s.invalidate();
-                            cx.notify();
-                        },
-                    ))
-                    .child(button(
-                        mark(self.content, "按内容核对"),
-                        cx,
-                        |s, _, cx| {
-                            s.content = !s.content;
-                            s.invalidate();
-                            cx.notify();
-                        },
-                    ))
-                    .child(format!(
-                        "只读计划  ·  {} 个文件，{dirs} 个目录  ·  {} 字节  ·  点击箭头切换方向",
-                        n, size
-                    )),
-            );
-        } else {
-            let mut nav = row().child(format!("第 {} 页", self.page_no + 1));
-            if self.page_no > 0 {
-                nav = nav.child(button("上一页", cx, |s, _, cx| {
-                    s.page_no -= 1;
-                    s.compare(cx);
-                }));
-            }
-            if let Some(page) = &self.page {
-                if page.more {
-                    nav = nav.child(button("下一页", cx, |s, _, cx| {
-                        s.page_no += 1;
-                        s.compare(cx);
-                    }));
-                }
-                let count = page.diff.hunks.len();
-                if count > 0 {
-                    for (label, step) in [("上一处", count - 1), ("下一处", 1)] {
-                        nav = nav.child(button(label, cx, move |s, _, cx| {
-                            if let Some(page) = &s.page {
-                                s.hunk = (s.hunk + step) % count;
-                                s.scroll
-                                    .scroll_to_item(page.diff.hunks[s.hunk], ScrollStrategy::Top);
-                                cx.notify();
-                            }
-                        }));
-                    }
-                }
-                nav = nav.child(format!(
-                    "{} / {} · −{} +{} · {}  ↔  {}",
-                    (self.hunk + 1).min(count),
-                    count,
-                    page.diff.removed,
-                    page.diff.added,
-                    page.labels[0],
-                    page.labels[1]
-                ));
-                if page.more || page.offset > 0 || page.diff.coarse {
-                    body = body.child("大文件或密集差异按块显示，跨页插入可能导致对齐偏移。");
-                }
-            }
-            body = body.child(nav);
-        }
-        body
-    }
-
     fn text_cells(page: &text::Page, i: usize) -> Vec<AnyElement> {
         let mut cells = Vec::with_capacity(2);
         let r = page.diff.rows[i];
@@ -886,6 +847,13 @@ impl Panel {
                 .id(("side", j))
                 .flex_1()
                 .overflow_x_scroll()
+                .h_full()
+                .when(j == 1, |d| {
+                    d.border_l_1()
+                        .border_color(theme::line_strong())
+                        .pl(theme::s_8())
+                })
+                .when(lines[j].is_none(), |d| d.bg(theme::line()))
                 .font_family(theme::mono_font());
             if let Some(idx) = lines[j] {
                 let s = &visible[j];
@@ -897,7 +865,7 @@ impl Panel {
                             .bg(if j == 0 {
                                 theme::danger_wash(true)
                             } else {
-                                theme::selection()
+                                theme::text_selection()
                             })
                             .child(s[span.clone()].to_owned()),
                     );
@@ -914,10 +882,109 @@ impl Panel {
         }
         cells
     }
+    fn change_label(change: &scan::Difference) -> &'static str {
+        match change.state {
+            State::Left => "仅左",
+            State::Right => "仅右",
+            State::NewLeft => "左新",
+            State::NewRight => "右新",
+            State::Conflict => "冲突",
+            State::Type => "类型不同",
+            State::Link => "链接或特殊项",
+            State::Unreadable => "无法读取",
+        }
+    }
+
+    fn change_row(
+        &self,
+        line: gpui::Stateful<Div>,
+        i: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let c = &self.changes[i];
+        let label = Self::change_label(c);
+        let direction = match c.dir {
+            Direction::Skip => "跳过",
+            Direction::ToRight => "左 → 右",
+            Direction::ToLeft => "右 → 左",
+        };
+        let detail = format!("{}  {}", c.names[0].display(), c.detail);
+        let alert = matches!(c.state, State::Conflict | State::Type | State::Unreadable);
+        let line = line
+            .child(plan_slot(DIRECTION_W).child(action(
+                "direction",
+                direction,
+                ButtonVariant::Standard,
+                c.allows(Direction::ToRight) || c.allows(Direction::ToLeft),
+                cx,
+                move |s, _, cx| {
+                    if let Outcome::Plan(summary) = &mut s.outcome {
+                        summary.cycle(&mut s.changes[i]);
+                    }
+                    cx.notify();
+                },
+            )))
+            .child(
+                plan_slot(STATE_W).child(
+                    div()
+                        .rounded(theme::s_4())
+                        .px(theme::s_4())
+                        .bg(if alert {
+                            theme::danger_wash(false)
+                        } else {
+                            theme::signal_tint()
+                        })
+                        .child(label),
+                ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(detail.clone())
+                    .id("change-path")
+                    .tooltip_below(detail),
+            )
+            .child(
+                plan_slot(SIZE_W)
+                    .justify_end()
+                    .child(format!("{} B", c.bytes())),
+            );
+        let mut actions = plan_slot(ACTION_W).justify_end();
+        if c.pair {
+            actions = actions.child(action(
+                "diff",
+                "文本差异",
+                ButtonVariant::Standard,
+                true,
+                cx,
+                move |s, w, cx| {
+                    let pair = s.pair(cx);
+                    Self::open(
+                        Opening {
+                            tool: Tool::Diff,
+                            services: s.services.clone(),
+                            pin_key: s.pin_key.clone(),
+                            root: s.root.clone(),
+                            paths: vec![],
+                            workspace: s.workspace.clone(),
+                            owner: s.owner,
+                            pair: std::array::from_fn(|j| pair[j].join(&s.changes[i].names[j])),
+                        },
+                        w,
+                        cx,
+                    );
+                },
+            ));
+        }
+        line.child(actions)
+    }
+
     fn item(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let mut line = row()
             .id(i)
-            .h(px(34.))
+            .h(theme::h_ctl_sm() + theme::s_8())
             .w_full()
             .border_b_1()
             .border_color(theme::line())
@@ -929,11 +996,18 @@ impl Panel {
                 let path = r.path.clone();
                 let name = r.new_name.clone();
                 line = line
-                    .child(button("修正", cx, move |s, _, cx| {
-                        s.editing = Some(path.clone());
-                        s.set(5, name.clone(), cx);
-                        cx.notify();
-                    }))
+                    .child(action(
+                        "edit",
+                        "修正",
+                        ButtonVariant::Standard,
+                        true,
+                        cx,
+                        move |s, _, cx| {
+                            s.editing = Some(path.clone());
+                            s.set(5, name.clone(), cx);
+                            cx.notify();
+                        },
+                    ))
                     .child(
                         div().flex_1().truncate().child(
                             r.path
@@ -950,141 +1024,52 @@ impl Panel {
                 line = line.child(preview.notes[i - preview.rows.len()].clone());
             }
         } else {
-            let c = &self.changes[i];
-            let label = match c.state {
-                State::Left => "仅左",
-                State::Right => "仅右",
-                State::NewLeft => "左新",
-                State::NewRight => "右新",
-                State::Conflict => "冲突",
-                State::Type => "类型不同",
-                State::Link => "链接或特殊项",
-                State::Unreadable => "无法读取",
-            };
-            let direction = match c.dir {
-                Direction::Skip => "跳过",
-                Direction::ToRight => "左 → 右",
-                Direction::ToLeft => "右 → 左",
-            };
-            line = line
-                .child(button(direction, cx, move |s, _, cx| {
-                    use Direction::{Skip, ToLeft, ToRight};
-                    let c = &mut s.changes[i];
-                    c.dir = match c.dir {
-                        Skip if c.allows(ToRight) => ToRight,
-                        Skip | ToRight if c.allows(ToLeft) => ToLeft,
-                        _ => Skip,
-                    };
-                    cx.notify();
-                }))
-                .child(label)
-                .child(div().flex_1().truncate().child(format!(
-                    "{}  {}",
-                    c.names[0].display(),
-                    c.detail
-                )))
-                .child(format!("{} B", c.bytes()));
-            if c.pair {
-                line = line.child(button("文本差异", cx, move |s, _, cx| {
-                    let pair = s.pair(cx);
-                    Self::open(
-                        Tool::Diff,
-                        s.services.clone(),
-                        s.pin_key.clone(),
-                        s.root.clone(),
-                        vec![],
-                        std::array::from_fn(|j| pair[j].join(&s.changes[i].names[j])),
-                        cx,
-                    );
-                }));
-            }
+            line = self.change_row(line, i, cx);
         }
         line.into_any_element()
     }
 }
-fn mark(on: bool, s: &str) -> String {
-    if on { format!("✓ {s}") } else { s.to_owned() }
-}
-impl Render for Panel {
-    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut body = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_3()
-            .ui_font()
-            .text_size(theme::fs_13())
-            .text_color(theme::text())
-            .bg(theme::paper());
-        if self.activity != Activity::Idle {
-            let mut info = row().child(if self.activity == Activity::Writing {
-                "执行改名中，请等待操作结束".into()
-            } else {
-                format!(
-                    "处理中 · 已检查 {} 项",
-                    self.progress.seen.load(Ordering::Relaxed)
-                )
-            });
-            if self.tool == Tool::Plan {
-                info = info.child(button(
-                    if self.progress.paused.load(Ordering::Relaxed) {
-                        "继续"
-                    } else {
-                        "暂停"
-                    },
-                    cx,
-                    |s, _, cx| {
-                        s.progress.paused.fetch_xor(true, Ordering::Relaxed);
-                        cx.notify();
-                    },
-                ));
-            }
-            if matches!(self.tool, Tool::Plan | Tool::Diff) {
-                info = info.child(button("取消", cx, |s, _, _| s.progress.cancel()));
-            }
-            return body.child(info);
-        }
-        body = body.child(match self.tool {
-            Tool::Pins => div()
-                .id("pins")
-                .overflow_y_scroll()
-                .child(self.pin_controls(cx))
-                .into_any_element(),
-            Tool::Rename => self.rename_controls(w, cx).into_any_element(),
-            _ => self.compare_controls(w, cx).into_any_element(),
-        });
-        if !self.message.is_empty() {
-            body = body.child(
-                div()
-                    .id("status")
-                    .max_h(px(100.))
-                    .overflow_y_scroll()
-                    .child(self.message.clone()),
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workbench_plan_uses_the_selected_source_size_without_recounting() {
+        let mut summary = Summary::default();
+        let mut file = scan::Difference {
+            names: ["a.txt".into(), "a.txt".into()],
+            sizes: [20, 45],
+            state: State::Conflict,
+            detail: String::new(),
+            dir: Direction::Skip,
+            pair: true,
+            directory: false,
+        };
+        for (expected, files, bytes) in [
+            (Direction::ToRight, 1, 20),
+            (Direction::ToLeft, 1, 45),
+            (Direction::Skip, 0, 0),
+        ] {
+            summary.cycle(&mut file);
+            assert_eq!(
+                (file.dir, summary.files, summary.bytes),
+                (expected, files, bytes)
             );
         }
-        let count = self.page.as_ref().map_or_else(
-            || {
-                self.preview
-                    .as_ref()
-                    .map_or(self.changes.len(), |p| p.rows.len() + p.notes.len())
-            },
-            |page| page.diff.rows.len(),
+        let mut dir = scan::Difference {
+            state: State::Right,
+            sizes: [0; 2],
+            directory: true,
+            pair: false,
+            ..file
+        };
+        summary.cycle(&mut dir);
+        assert_eq!(
+            (dir.dir, summary.dirs, summary.bytes),
+            (Direction::ToLeft, 1, 0)
         );
-        if count > 0 {
-            body = body.child(
-                uniform_list(
-                    "workbench-results",
-                    count,
-                    cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
-                        range.map(|i| s.item(i, cx)).collect::<Vec<_>>()
-                    }),
-                )
-                .track_scroll(&self.scroll)
-                .flex_1()
-                .min_h_0(),
-            );
-        }
-        body
+        summary.cycle(&mut dir);
+        assert_eq!((dir.dir, summary.dirs), (Direction::Skip, 0));
     }
 }

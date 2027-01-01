@@ -1555,6 +1555,12 @@ impl WindowsPlatformInner {
                 }
                 Some(0)
             }
+            WM_GPUI_RELEASE_GPU if lparam.0 == TRIM_BUFFERS => {
+                if let Some(devices) = self.state.directx_devices.borrow().as_ref() {
+                    devices.trim_unused_buffers();
+                }
+                Some(0)
+            }
             // Arke: the app needs no GPU until it asks for a window, or the last renderer is gone.
             WM_GPUI_RELEASE_GPU => {
                 self.release_gpu_if_idle();
@@ -2338,6 +2344,14 @@ struct Returning {
     returned_at: Option<Instant>,
 }
 
+const TRIM_BUFFERS: isize = 1;
+
+/// Ask the graphics thread to return unused driver buffers after transient windows close.
+/// Unlike the idle path this never clears state or detaches a device. Callable from any thread.
+pub fn trim_unused_gpu_buffers() {
+    GpuWanted::post_release_check(TRIM_BUFFERS);
+}
+
 impl GpuWanted {
     fn platform_window_made(handle: HWND, validation_number: usize) {
         PLATFORM_VALIDATION.store(validation_number, Ordering::Relaxed);
@@ -2357,7 +2371,7 @@ impl GpuWanted {
     /// Asks the platform window to look whether the devices can go (`release_gpu_if_idle`).
     /// Posted, so it runs from the message loop, after what the UI thread is doing now. Any
     /// thread.
-    fn post_release_check() {
+    fn post_release_check(request: isize) {
         let window = PLATFORM_WINDOW.load(Ordering::Acquire);
         if window == 0 {
             return;
@@ -2367,7 +2381,7 @@ impl GpuWanted {
                 Some(HWND(window as *mut _)),
                 WM_GPUI_RELEASE_GPU,
                 WPARAM(PLATFORM_VALIDATION.load(Ordering::Relaxed)),
-                LPARAM(0),
+                LPARAM(request),
             )
         }
         .log_err();
@@ -2460,7 +2474,7 @@ impl GpuWanted {
 /// Any thread; does nothing without a windowed platform.
 pub fn release_gpu_when_idle() {
     GPU_WANTED.lock().idle = true;
-    GpuWanted::post_release_check();
+    GpuWanted::post_release_check(0);
 }
 
 thread_local! {
@@ -2523,7 +2537,7 @@ pub fn prepare_gpu() {
 /// Arke: the last window renderer was dropped (see `DirectXRenderer`'s `Drop`): the devices may
 /// go now if the app needs none (`release_gpu_if_idle`). UI thread.
 pub(crate) fn last_renderer_gone() {
-    GpuWanted::post_release_check();
+    GpuWanted::post_release_check(0);
 }
 
 /// Arke: the first frame presented after the devices came back, logged with how long after a

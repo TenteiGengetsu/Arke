@@ -174,6 +174,7 @@ pub(super) enum SidebarAction {
         on: bool,
     },
     UpdateWorkspace(String),
+    WorkspaceCommands,
     /// "Open first when Arke starts", checked the same way.
     WorkspaceFirst {
         name: String,

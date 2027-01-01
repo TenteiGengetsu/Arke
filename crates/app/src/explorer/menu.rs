@@ -338,6 +338,7 @@ pub(crate) enum MenuCommand {
     ToggleSync,
     /// Split view, from the pane row's "⋯": compare the two folders, or stop.
     ToggleCompare,
+    Workbench(crate::workspace::Tool),
     /// The preview's text menu: copy the selected text (#273).
     CopyText,
     /// The preview's text menu: select all of the text.

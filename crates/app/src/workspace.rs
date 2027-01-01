@@ -77,7 +77,8 @@ mod tabs;
 mod tabstrip;
 mod title_bar;
 mod tooltips;
-mod workbench;
+pub(crate) mod workbench;
+pub(crate) use workbench::Tool;
 // The uninstaller is Windows-only (`crate::uninstall`).
 #[cfg(windows)]
 mod uninstall_page;
@@ -126,6 +127,10 @@ actions!(
         OpenPalette,
         /// Ctrl+Shift+P: the same box, searching commands.
         OpenCommandPalette,
+        CompareTree,
+        ShowTextDiff,
+        AdvancedRename,
+        WorkspacePins,
         CloseTab,
         NextTab,
         PrevTab,

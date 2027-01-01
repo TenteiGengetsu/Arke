@@ -610,7 +610,8 @@ impl Explorer {
         // How the row fits (#388, #474, #528), from the pane's width alone: the path bar keeps
         // its share whatever folder it shows, and collapses levels to fit its box.
         let selecting = !self.search.mode && !self.selection.is_empty();
-        let fold = self.row_layout(selecting, window);
+        let pins = self.workbench_pins(cx);
+        let fold = self.row_layout(selecting, window, pins.len());
         self.row_fold.row = Some(fold);
         // A path bar squeezed narrow (as laid out on the last frame) keeps only the current
         // folder.
@@ -650,7 +651,7 @@ impl Explorer {
             _ => self.render_folder_actions(self.compact_bar(), cx),
         };
         let view = self
-            .render_view_controls(&fold, window, cx)
+            .render_view_controls(&fold, &pins, window, cx)
             .into_any_element();
         if self.toolbar.end() {
             window.request_animation_frame();

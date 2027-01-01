@@ -943,6 +943,9 @@ impl Workspace {
                 on: crate::workspace::saved::is_start_workspace(&name, cx),
             },
         ));
+        if now {
+            items.push(row("工作区命令".into(), SidebarAction::WorkspaceCommands));
+        }
         items.push(row(
             t!("workspaces.rename"),
             SidebarAction::RenameWorkspace(name.clone()),
@@ -967,6 +970,7 @@ impl Workspace {
                 t!("workspaces.save_tabs"),
                 SidebarAction::SaveWorkspace,
             ));
+            items.push(row("工作区命令".into(), SidebarAction::WorkspaceCommands));
         }
         let kept = WorkspaceStore::try_global(cx)
             .is_some_and(|store| store.read(cx).workspaces().unsaved().is_some());

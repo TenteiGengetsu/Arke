@@ -281,6 +281,9 @@ impl Workspace {
                 self.show_folder_menu(path, *position, window, cx);
             }
             ExplorerEvent::ToggleCompare => self.toggle_compare(cx),
+            ExplorerEvent::OpenWorkbench(tool, targets) => {
+                self.open_tool(*tool, source, targets, window, cx);
+            }
             ExplorerEvent::SelectDifferences => self.select_differences(cx),
             ExplorerEvent::RemoteChanged(path) => self.reload_remote(path, Some(source), cx),
             ExplorerEvent::FoldersChanged { dir, gone, new } => {

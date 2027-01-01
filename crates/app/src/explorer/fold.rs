@@ -170,6 +170,8 @@ pub(super) enum Info {
 pub(super) struct RowParts {
     /// The view switcher.
     pub(super) switcher: f32,
+    /// Optional workspace commands, including the gap before each.
+    pub(super) pins: f32,
     /// The view options button that stands in for it (as wide as the switcher: there is none,
     /// in split panes).
     pub(super) view: f32,
@@ -189,6 +191,7 @@ pub(super) struct RowParts {
 pub(super) enum Tools {
     /// Everything drawn.
     All,
+    PinsFolded,
     /// The view switcher gave way to the view options button.
     ViewButton,
     /// Sort is in "⋯" too.
@@ -199,8 +202,9 @@ pub(super) enum Tools {
 
 impl Tools {
     /// Every step, roomiest first.
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::All,
+        Self::PinsFolded,
         Self::ViewButton,
         Self::SortFolded,
         Self::TogglesFolded,
@@ -208,7 +212,7 @@ impl Tools {
 
     /// The view switcher is drawn (where there is one).
     pub(super) const fn switcher(self) -> bool {
-        matches!(self, Self::All)
+        matches!(self, Self::All | Self::PinsFolded)
     }
 
     /// Sort is in "⋯" (where there is a Sort).
@@ -286,7 +290,12 @@ impl RowParts {
             self.toggles
         };
         let more = if layout.tools_more() { self.more } else { 0. };
-        (info, view + sort + toggles + more)
+        let pins = if layout.tools == Tools::All {
+            self.pins
+        } else {
+            0.
+        };
+        (info, view + sort + toggles + more + pins)
     }
 
     /// Whether `layout` leaves the path bar its share `path_bar` (see [`path_bar_width`]) out of
@@ -301,7 +310,8 @@ impl RowParts {
     /// The row with its view tools given way as far as `tools`, and the selection, if any, all
     /// drawn.
     pub(super) const fn at(&self, tools: Tools) -> RowLayout {
-        let in_more = (tools.sort_folded() && self.sort > 0.)
+        let in_more = (!matches!(tools, Tools::All) && self.pins > 0.)
+            || (tools.sort_folded() && self.sort > 0.)
             || (tools.toggles_folded() && self.toggles > 0.);
         RowLayout {
             tools,
@@ -381,9 +391,31 @@ mod tests {
     /// The path bar's share in most tests below: a pane row 1230 px wide.
     const SHARE: f32 = 492.;
 
+    #[test]
+    fn pins_fold_before_the_switcher_and_share_one_more() {
+        let parts = RowParts {
+            pins: 96.,
+            switcher: 150.,
+            view: 40.,
+            sort: 50.,
+            toggles: 32.,
+            more: 32.,
+            info: Info::Folder { rest: 60. },
+        };
+        let row = |width| row_layout(width, 200., &parts);
+        assert_eq!(row(588.).tools, Tools::All);
+        assert_eq!(row(587.).tools, Tools::PinsFolded);
+        assert!(row(587.).tools_more());
+        assert!(row(587.).switcher());
+        // Path, folder info, compact view, toggles and More take 200+60+40+32+32 px.
+        assert!(!row(364.).toggles_folded());
+        assert!(row(363.).toggles_folded());
+    }
+
     /// A row with nothing to fold but the selection (no Sort, no view switcher).
     fn selection_only(parts: &SelectionParts) -> RowParts {
         RowParts {
+            pins: 0.,
             switcher: 30.,
             view: 30.,
             sort: 0.,
@@ -494,6 +526,7 @@ mod tests {
     #[test]
     fn the_view_tools_give_way_before_the_selection() {
         let parts = RowParts {
+            pins: 0.,
             switcher: 114.,
             view: 42.,
             sort: 46.,
@@ -537,6 +570,7 @@ mod tests {
     #[test]
     fn nothing_selected_folds_the_view_tools() {
         let parts = RowParts {
+            pins: 0.,
             switcher: 114.,
             view: 42.,
             sort: 46.,
@@ -567,6 +601,7 @@ mod tests {
     #[test]
     fn a_room_that_fits_exactly_keeps_the_share() {
         let tools = |info| RowParts {
+            pins: 0.,
             switcher: 114.,
             view: 42.,
             sort: 46.,
@@ -605,6 +640,7 @@ mod tests {
     #[test]
     fn a_split_pane_folds_its_toggles_before_the_share() {
         let parts = RowParts {
+            pins: 0.,
             switcher: 42.,
             view: 42.,
             sort: 46.,
@@ -655,6 +691,7 @@ mod tests {
     #[test]
     fn a_960_px_window_keeps_the_buttons_in_a_deep_folder() {
         let parts = RowParts {
+            pins: 0.,
             switcher: 114.,
             view: 42.,
             sort: 46.,
@@ -712,7 +749,7 @@ mod tests {
                 parts().prop_map(Info::Selection),
             ],
         ) -> RowParts {
-            RowParts { switcher: view + switcher, view, sort, toggles, more, info }
+            RowParts { pins: 0., switcher: view + switcher, view, sort, toggles, more, info }
         }
     }
 
