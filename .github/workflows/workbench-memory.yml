@@ -4,7 +4,7 @@ on:
     branches: [develop]
     paths:
       - '.github/workflows/workbench-memory.yml'
-      - 'tools/memory-bench/compare.ps1'
+      - 'tools/memory-bench/**'
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ jobs:
   compare:
     if: github.repository == 'TenteiGengetsu/Arke' && github.event.repository.private == false
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 105
     env:
       ARKE_RELEASES_REPO: ''
       ARKE_CHANNEL: dev
@@ -62,3 +62,8 @@ jobs:
         run: |
           if (!(Test-Path candidate.exe)) { throw 'Candidate did not build' }
           ./candidate/tools/memory-bench/compare.ps1 -Base baseline.exe -Head candidate.exe -Folder baseline/crates/app/src -Scenario Browse
+      - name: Compare after actual scans, diffs and rename previews
+        if: success() || failure()
+        run: |
+          if (!(Test-Path candidate.exe)) { throw 'Candidate did not build' }
+          ./candidate/tools/memory-bench/compare.ps1 -Base baseline.exe -Head candidate.exe -Folder empty -Scenario AfterTools

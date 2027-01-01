@@ -7,6 +7,8 @@ on:
       - '.github/workflows/workbench-windows.yml'
       - 'crates/core/src/workbench/**'
       - 'crates/app/src/workspace/workbench.rs'
+      - 'crates/app/src/workspace/workbench/**'
+      - 'crates/app/src/explorer/**'
       - 'crates/app/src/tests/own_commands.rs'
       - 'tools/memory-bench/**'
   workflow_dispatch:
@@ -34,7 +36,7 @@ jobs:
       - name: Test comparison and rename
         run: cargo test --locked -p arke-core --lib workbench
       - name: Test the pinned command entry point
-        run: cargo test --locked -p arke-app --lib workbench
+        run: cargo test --locked -p arke-app --lib workbench -- --test-threads=1
       - name: Build a local Windows binary without publishing
         run: cargo build --locked -p arke-app --bin arke
       - name: Check binary

@@ -19,6 +19,12 @@ if ($inputPaths.Base -eq $inputPaths.Head) { throw 'Use separate baseline and ca
 $outDir = Join-Path (Get-Location) ('memory-' + $Scenario + '-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $outDir
 $csv = Join-Path $outDir 'samples.csv'
+if (!('WindowDriver' -as [type])) { Add-Type -Path "$PSScriptRoot/WindowDriver.cs" }
+if ($Scenario -eq 'AfterTools') {
+    . "$PSScriptRoot/cycles.ps1"
+    $folderPath = Join-Path $outDir 'Pair'
+    New-ComparisonSample $folderPath
+}
 # One private binary copy per build. Each round links to its copy next to fresh portable data.
 # Windows may still hold the image after the main window process exits.
 foreach ($kind in 'Base','Head') {
@@ -31,7 +37,11 @@ function Get-Middle([double[]] $Values) {
 function Measure-Window([string] $Kind, [int] $Round) {
     $work = Join-Path $outDir "$Kind-$Round"
     $null = New-Item -ItemType Directory -Path (Join-Path $work 'data') -Force
-    [IO.File]::WriteAllText((Join-Path $work 'data/settings.json'), '{}')
+    $settings = if ($Scenario -eq 'AfterTools') {
+        '{"version":4,"onboarding_done":true,"shortcuts":{"select_all":["f7"],"workbench_plan":["f8"],"workbench_diff":["f9"],"workbench_rename":["f11"]}}'
+    } else { '{}' }
+    [IO.File]::WriteAllText((Join-Path $work 'data/settings.json'), $settings)
+    [IO.File]::WriteAllText((Join-Path $work 'portable.txt'), 'measurement')
     $exe = Join-Path $work 'arke.exe'
     $null = New-Item -ItemType HardLink -Path $exe -Target (Join-Path $outDir "$Kind.exe")
     $info = [Diagnostics.ProcessStartInfo]::new($exe)
@@ -40,6 +50,7 @@ function Measure-Window([string] $Kind, [int] $Round) {
     $info.Environment['ARKE_NO_FOLDER_HANDLER'] = '1'
     foreach ($item in @('--no-resident','--new-window',$folderPath)) { $info.ArgumentList.Add($item) }
     $process = [Diagnostics.Process]::Start($info)
+    $driver = [WindowDriver]::new($process.Id)
     try {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         do {
@@ -48,12 +59,7 @@ function Measure-Window([string] $Kind, [int] $Round) {
             if ($process.HasExited -or $clock.Elapsed.TotalSeconds -gt 90) { throw "No window for $Kind" }
         } until ($process.MainWindowHandle -ne 0)
         if ($Scenario -eq 'AfterTools') {
-            $action = if ($Kind -eq 'Head') {
-                'Complete 50 tool cycles, close all tool windows and return to the starting folder.'
-            } else {
-                'Repeat the matching navigation 50 times without tools and return to the starting folder.'
-            }
-            $null = Read-Host "$Kind $Round - $action Press Enter when ready"
+            Invoke-ToolCycles $process $driver $Kind $Round (Join-Path $outDir 'cycles.csv')
         }
         Start-Sleep -Seconds $SettleSeconds
         $samples = foreach ($j in 1..5) {
@@ -63,11 +69,13 @@ function Measure-Window([string] $Kind, [int] $Round) {
                 Kind=$Kind; Round=$Round; Scenario=$Scenario; Sample=$j
                 PrivateBytes=$process.PrivateMemorySize64; WorkingSet=$process.WorkingSet64
                 PeakWorkingSet=$process.PeakWorkingSet64; Handles=$process.HandleCount
+                Windows=$driver.Windows().Length; Dpi=[WindowDriver]::GetDpiForWindow($process.MainWindowHandle)
+                Width=$driver.Client($process.MainWindowHandle).Right; Height=$driver.Client($process.MainWindowHandle).Bottom
             }
             Start-Sleep -Milliseconds 500
         }
         Write-Host "$Kind round $Round private=$(Get-Middle $samples.PrivateBytes) workingSet=$(Get-Middle $samples.WorkingSet)"
-        $samples | Export-Csv -LiteralPath $csv -Append -NoTypeInformation
+        $samples | Export-Csv -LiteralPath $csv -Append
         [pscustomobject]@{
             Kind=$Kind; Round=$Round
             PrivateBytes=Get-Middle $samples.PrivateBytes
@@ -75,7 +83,9 @@ function Measure-Window([string] $Kind, [int] $Round) {
         }
     } finally {
         if (-not $process.HasExited) {
-            $null = $process.CloseMainWindow()
+            foreach ($h in $driver.Windows()) {
+                if ($driver.Owns($h)) { $driver.Close($h) }
+            }
             if (-not $process.WaitForExit(10000)) { throw "Close only this test window manually. PID $($process.Id)" }
         }
         $process.Dispose()
