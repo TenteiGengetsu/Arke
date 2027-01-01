@@ -74,6 +74,7 @@ function Invoke-ToolCycles($Process, [WindowDriver]$Driver, [IntPtr]$Main, [stri
         $Process.Refresh()
         $count = $Driver.Windows().Length
         if ($count -ne 1) { throw "Extra windows after cycle $i" }
+        if ($i -in 0, 50) { Write-Host "$Kind round $Round cycle $i handles=$($Process.HandleCount)" }
         [pscustomobject]@{
             Kind=$Kind; Round=$Round; Cycle=$i; Scan=$plan; Diff=$diff; Preview=$rename
             PrivateBytes=$Process.PrivateMemorySize64; WorkingSet=$Process.WorkingSet64

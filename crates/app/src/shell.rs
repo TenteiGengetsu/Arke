@@ -1771,9 +1771,9 @@ pub(crate) trait Shell: Send + Sync + 'static {
         MarksAnswer::Marks(vec![None; items.len()])
     }
 
-    /// Calls `heard` when a program tells the system that an item in `dir` looks different now,
+    /// Signals `heard` when a program tells the system that an item in `dir` looks different now,
     /// until what this returns is dropped. Background thread.
-    fn follow_marks(&self, dir: &Path, heard: Box<dyn Fn() + Send>) -> Option<Box<dyn Send>> {
+    fn follow_marks(&self, dir: &Path, heard: flume::Sender<()>) -> Option<Box<dyn Send>> {
         let _ = (dir, heard);
         None
     }
@@ -2367,6 +2367,11 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn cloud_scan(&self, dir: &Path, items: &[Arc<str>]) -> CloudScan {
         let _ = (dir, items);
         CloudScan::default()
+    }
+    /// Display only. A listing can use directory metadata to avoid a sync-root query.
+    /// Keep cloud_scan authoritative for operations such as importing file tags.
+    fn cloud_listing(&self, dir: &Path, items: &[Arc<str>], _known: bool) -> CloudScan {
+        self.cloud_scan(dir, items)
     }
     /// Of `plain` (items of `dir`, a folder inside a sync root, whose listed attributes say they
     /// aren't placeholders), the ones that really aren't (not synced), and the placeholders among

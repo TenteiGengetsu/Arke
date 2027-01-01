@@ -356,7 +356,7 @@ impl FakeVideoHost {
 }
 
 /// A folder followed for what programs tell the shell of its items, and what hears them.
-type MarkNotices = (PathBuf, Box<dyn Fn() + Send>);
+type MarkNotices = (PathBuf, flume::Sender<()>);
 
 /// Where the fake mounts shares, and the folder of each mounted `\\server\share` (lower case).
 type SmbMounts = (PathBuf, Vec<(String, PathBuf)>);
@@ -2440,7 +2440,7 @@ impl Shell for FakeShell {
         crate::shell::MarksAnswer::Marks(items.iter().map(mark).collect())
     }
 
-    fn follow_marks(&self, dir: &Path, heard: Box<dyn Fn() + Send>) -> Option<Box<dyn Send>> {
+    fn follow_marks(&self, dir: &Path, heard: flume::Sender<()>) -> Option<Box<dyn Send>> {
         *self.mark_notices.lock() = Some((dir.to_path_buf(), heard));
         Some(Box::new(()))
     }

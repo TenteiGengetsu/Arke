@@ -2247,7 +2247,7 @@ impl Shell for RemoteShell {
         }
         self.inner.marks_from(source, dir, items, px)
     }
-    fn follow_marks(&self, dir: &Path, heard: Box<dyn Fn() + Send>) -> Option<Box<dyn Send>> {
+    fn follow_marks(&self, dir: &Path, heard: flume::Sender<()>) -> Option<Box<dyn Send>> {
         on_disk(dir).ok()?;
         self.inner.follow_marks(dir, heard)
     }
@@ -2700,6 +2700,12 @@ impl Shell for RemoteShell {
             return CloudScan::default();
         }
         self.inner.cloud_scan(dir, items)
+    }
+    fn cloud_listing(&self, dir: &Path, items: &[Arc<str>], known: bool) -> CloudScan {
+        if off_disk(dir) {
+            return CloudScan::default();
+        }
+        self.inner.cloud_listing(dir, items, known)
     }
     fn cloud_verify(&self, dir: &Path, plain: Vec<Arc<str>>) -> (Vec<Arc<str>>, Vec<Arc<str>>) {
         if off_disk(dir) {

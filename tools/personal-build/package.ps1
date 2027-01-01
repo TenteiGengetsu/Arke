@@ -67,7 +67,7 @@ if ($LocalOutput) {
 
 # The real AppId, Start menu link and uninstaller are shared with the user's installed copy.
 # Exercise them only on the fresh GitHub-hosted Windows VM.
-$oldId = '3dfc4461'
+$oldId = 'd760b58e'
 $oldSource = Join-Path $env:RUNNER_TEMP 'previous.exe'
 $oldHash = (Get-FileHash -LiteralPath $oldSource).Hash
 if ($oldHash -eq $expected) { throw 'Upgrade needs distinct builds' }

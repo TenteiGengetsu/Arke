@@ -18,15 +18,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use arke_core::entry::CloudSync;
-use windows::Win32::Foundation::ERROR_MORE_DATA;
+use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_NOT_A_CLOUD_FILE, HANDLE};
 use windows::Win32::Storage::CloudFilters::{
     CF_IN_SYNC_STATE_NOT_IN_SYNC, CF_PLACEHOLDER_BASIC_INFO, CF_PLACEHOLDER_INFO_BASIC,
     CF_SYNC_ROOT_BASIC_INFO, CF_SYNC_ROOT_INFO_BASIC, CF_SYNC_ROOT_INFO_STANDARD,
     CF_SYNC_ROOT_STANDARD_INFO, CfGetPlaceholderInfo, CfGetSyncRootInfoByPath,
 };
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FileAttributeTagInfo, GetFileInformationByHandleEx, OPEN_EXISTING,
 };
 use windows::core::{HSTRING, Owned, PCWSTR};
 
@@ -96,12 +97,7 @@ pub(crate) fn sync_root_provider(dir: &Path) -> Option<(String, u16)> {
     ))
 }
 
-/// Whether the placeholder at `path` is marked not in sync. `None` if it can't be opened or isn't
-/// a placeholder.
-fn not_in_sync(path: &Path, buffer: &mut [u64]) -> Option<bool> {
-    if !available() {
-        return None;
-    }
+fn attributes(path: &Path) -> windows::core::Result<Owned<HANDLE>> {
     let wide = HSTRING::from(arke_core::path::verbatim(path).as_os_str());
     // SAFETY: plain CreateFileW with a NUL-terminated path.
     let handle = unsafe {
@@ -114,29 +110,89 @@ fn not_in_sync(path: &Path, buffer: &mut [u64]) -> Option<bool> {
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
             None,
         )
-    }
-    .ok()?;
+    }?;
     // SAFETY: CreateFileW returned a new handle that only this function holds.
-    let handle = unsafe { Owned::new(handle) };
+    Ok(unsafe { Owned::new(handle) })
+}
+
+/// A read of the placeholder itself also sees placeholders disguised by the listing (#319).
+fn placeholder(handle: HANDLE, buffer: &mut [u64]) -> windows::core::Result<()> {
     let len = std::mem::size_of_val(buffer) as u32;
     // SAFETY: `buffer` is u64-aligned (enough for CF_PLACEHOLDER_BASIC_INFO) and `len` bytes long.
     let result = unsafe {
         CfGetPlaceholderInfo(
-            *handle,
+            handle,
             CF_PLACEHOLDER_INFO_BASIC,
             buffer.as_mut_ptr().cast(),
             len,
             None,
         )
     };
-    drop(handle);
     // The fixed part is filled even when the file identity didn't fit.
-    if result.is_err_and(|e| e.code() != ERROR_MORE_DATA.to_hresult()) {
+    match result {
+        Err(e) if e.code() == ERROR_MORE_DATA.to_hresult() => Ok(()),
+        other => other,
+    }
+}
+
+/// Whether the placeholder at `path` is marked not in sync.
+fn not_in_sync(path: &Path, buffer: &mut [u64]) -> Option<bool> {
+    if !available() {
         return None;
     }
+    let handle = attributes(path).ok()?;
+    placeholder(*handle, buffer).ok()?;
     // SAFETY: the call succeeded, so the buffer starts with a CF_PLACEHOLDER_BASIC_INFO.
     let info = unsafe { &*buffer.as_ptr().cast::<CF_PLACEHOLDER_BASIC_INFO>() };
     Some(info.InSyncState == CF_IN_SYNC_STATE_NOT_IN_SYNC)
+}
+
+/// A sync root is itself a placeholder, even when a newly created subfolder isn't.
+/// Probe from the current directory upwards: a plain parent cannot rule out a nested root.
+/// A link, unreadable directory or unexpected provider error needs the authoritative query.
+fn directory_hint(dir: &Path) -> Option<bool> {
+    // A substituted drive can hide the root above the apparent drive letter.
+    let root = dir.ancestors().last()?;
+    let letter = crate::windows::eject::letter(&arke_core::path::unverbatim(root))?;
+    if crate::windows::diagnostics::drive_type_of(letter) != 3
+        || crate::windows::dos_device(letter)?.starts_with(r"\??\")
+    {
+        return None;
+    }
+    let mut buffer = [0_u64; 520];
+    for folder in dir.ancestors() {
+        let handle = attributes(folder).ok()?;
+        match placeholder(*handle, &mut buffer) {
+            Ok(()) => return Some(true),
+            Err(e) if e.code() == ERROR_NOT_A_CLOUD_FILE.to_hresult() => {}
+            Err(_) => return None,
+        }
+        let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
+        // SAFETY: the attribute handle is live and tag is a correctly sized output buffer.
+        unsafe {
+            GetFileInformationByHandleEx(
+                *handle,
+                FileAttributeTagInfo,
+                std::ptr::from_mut(&mut tag).cast(),
+                size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+            )
+        }
+        .ok()?;
+        if tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+            return None;
+        }
+    }
+    Some(false)
+}
+
+/// On affected Windows builds a negative CfGetSyncRootInfoByPath leaks a process handle.
+/// Skip it only for plain local listings. Confirm known roots (which might have been
+/// unregistered), placeholders and ambiguous paths as before. Never used for writes.
+pub fn listing(dir: &Path, items: &[Arc<str>], known: bool) -> CloudScan {
+    if !known && items.is_empty() && available() && directory_hint(dir) == Some(false) {
+        return CloudScan::default();
+    }
+    scan(dir, items)
 }
 
 /// See the app's `Shell::cloud_scan`.
@@ -273,6 +329,113 @@ fn log_placeholder_mode() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_directories_need_the_authoritative_check() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(directory_hint(&folder.path().join("missing")), None);
+    }
+
+    #[test]
+    #[ignore = "requires the Windows Cloud Files filter and a local non-cloud NTFS temp directory"]
+    fn local_listing_does_not_query_the_sync_root() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(directory_hint(folder.path()), Some(false));
+        assert_eq!(listing(folder.path(), &[], false), CloudScan::default());
+        assert_eq!(listing(folder.path(), &[], true), CloudScan::default());
+    }
+
+    #[test]
+    #[ignore = "registers a temporary, local Cloud Files test root without a provider account"]
+    fn unlisted_sync_root_and_online_file_survive_listing() {
+        use std::os::windows::fs::MetadataExt;
+        use windows::Win32::Storage::CloudFilters::{
+            CF_CREATE_FLAG_NONE, CF_FS_METADATA, CF_HYDRATION_POLICY_FULL,
+            CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC, CF_PLACEHOLDER_CREATE_INFO,
+            CF_POPULATION_POLICY_ALWAYS_FULL, CF_REGISTER_FLAG_MARK_IN_SYNC_ON_ROOT,
+            CF_SYNC_POLICIES, CF_SYNC_REGISTRATION, CfCreatePlaceholders, CfRegisterSyncRoot,
+            CfUnregisterSyncRoot,
+        };
+        use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, FILE_BASIC_INFO};
+        use windows::core::w;
+
+        struct Registration(HSTRING);
+        impl Drop for Registration {
+            fn drop(&mut self) {
+                // SAFETY: the guard is made only after registering this fresh temporary path.
+                let result = unsafe { CfUnregisterSyncRoot(&self.0) };
+                if std::thread::panicking() {
+                    if let Err(err) = result {
+                        log::error!("test registration cleanup failed: {err}");
+                    }
+                } else {
+                    result.expect("remove the test registration");
+                }
+            }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path();
+        assert!(!in_sync_root(dir));
+        let path = HSTRING::from(dir.as_os_str());
+        let registration = CF_SYNC_REGISTRATION {
+            StructSize: size_of::<CF_SYNC_REGISTRATION>() as u32,
+            ProviderName: w!("Arke local test"),
+            ProviderVersion: w!("1"),
+            ..Default::default()
+        };
+        let mut policies = CF_SYNC_POLICIES {
+            StructSize: size_of::<CF_SYNC_POLICIES>() as u32,
+            ..Default::default()
+        };
+        policies.Hydration.Primary = CF_HYDRATION_POLICY_FULL;
+        policies.Population.Primary = CF_POPULATION_POLICY_ALWAYS_FULL;
+        // SAFETY: temporary path, static strings and live policy buffers. No update flag.
+        unsafe {
+            CfRegisterSyncRoot(
+                &path,
+                &raw const registration,
+                &raw const policies,
+                CF_REGISTER_FLAG_MARK_IN_SYNC_ON_ROOT,
+            )
+        }
+        .unwrap();
+        let guard = Registration(path);
+        assert!(in_sync_root(dir));
+        assert!(listing(dir, &[], false).sync_root, "empty root");
+        let child = dir.join("new");
+        std::fs::create_dir(&child).unwrap();
+        assert!(listing(&child, &[], false).sync_root, "ordinary subfolder");
+
+        let identity = b"test";
+        let mut online = [CF_PLACEHOLDER_CREATE_INFO {
+            RelativeFileName: w!("online.txt"),
+            FsMetadata: CF_FS_METADATA {
+                BasicInfo: FILE_BASIC_INFO {
+                    FileAttributes: FILE_ATTRIBUTE_NORMAL.0,
+                    ..Default::default()
+                },
+                FileSize: 1024,
+            },
+            FileIdentity: identity.as_ptr().cast(),
+            FileIdentityLength: identity.len() as u32,
+            Flags: CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC,
+            ..Default::default()
+        }];
+        // SAFETY: path and identity outlive this synchronous creation of one test placeholder.
+        unsafe { CfCreatePlaceholders(&guard.0, &mut online, CF_CREATE_FLAG_NONE, None) }.unwrap();
+        online[0].Result.ok().unwrap();
+        let file = dir.join("online.txt");
+        let flags = || std::fs::symlink_metadata(&file).unwrap().file_attributes();
+        let before = flags();
+        assert!(arke_core::entry::is_online_only(before));
+        assert!(listing(dir, &[], true).sync_root);
+        assert_eq!(crate::windows::fast_recycle::recycle(&file), None);
+        assert_eq!(flags(), before);
+        std::fs::remove_file(file).unwrap();
+        drop(guard);
+        assert!(!listing(dir, &[], true).sync_root, "stale sidebar entry");
+        assert!(!listing(&child, &[], false).sync_root);
+    }
 
     /// A plain file in a plain folder is no placeholder: it stays not synced.
     #[test]

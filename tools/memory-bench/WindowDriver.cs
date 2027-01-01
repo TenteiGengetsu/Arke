@@ -17,6 +17,7 @@ public class WindowDriver {
     [DllImport("user32")] static extern bool PostMessageW(IntPtr w, uint msg, int x, int y);
     [DllImport("user32")] static extern uint MapVirtualKeyW(uint vk, uint type);
     [DllImport("user32")] public static extern uint GetDpiForWindow(IntPtr w);
+    [DllImport("user32")] public static extern IntPtr GetShellWindow();
     public bool Owns(IntPtr w) {
         uint id;
         return GetWindowThreadProcessId(w, out id) != 0 && id == pid && IsWindowVisible(w);

@@ -531,12 +531,13 @@ impl Explorer {
         let tx = self.events_tx.clone();
         // The folder's first scan of this visit: what it holds goes in the log (#319).
         let first = self.cloud.visit_rule.due;
+        let known = self.in_cloud(&path);
         spawn_thread("cloud-scan", move || {
             let asked = rows.iter().map(|row| Arc::clone(&row.name)).collect();
             let (plain, placeholders): (Vec<Row>, Vec<Row>) =
                 rows.into_iter().partition(|row| row.plain);
             let names = |rows: Vec<Row>| rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
-            let mut scan = shell.cloud_scan(&path, &names(placeholders));
+            let mut scan = shell.cloud_listing(&path, &names(placeholders), known);
             if scan.sync_root {
                 // What the attributes call not synced, checked with the items themselves: a
                 // placeholder can list as a plain item (#319).

@@ -2754,10 +2754,9 @@ impl Shell for WinShell {
         overlay_host::marks(source, &items, px)
     }
 
-    fn follow_marks(&self, dir: &Path, heard: Box<dyn Fn() + Send>) -> Option<Box<dyn Send>> {
+    fn follow_marks(&self, dir: &Path, heard: flume::Sender<()>) -> Option<Box<dyn Send>> {
         debug_assert!(!arke_core::fs::is_ui_thread());
-        let following = arke_platform::windows::overlays::follow(dir, heard)?;
-        Some(Box::new(following))
+        arke_platform::windows::overlays::follow(dir, heard)
     }
 
     fn file_details(&self, path: &Path) -> crate::shell::FileDetails {
@@ -3110,6 +3109,14 @@ impl Shell for WinShell {
 
     fn cloud_scan(&self, dir: &Path, items: &[std::sync::Arc<str>]) -> crate::shell::CloudScan {
         crate::platform::windows::cloud::scan(dir, items)
+    }
+    fn cloud_listing(
+        &self,
+        dir: &Path,
+        items: &[std::sync::Arc<str>],
+        known: bool,
+    ) -> crate::shell::CloudScan {
+        crate::platform::windows::cloud::listing(dir, items, known)
     }
 
     fn cloud_verify(

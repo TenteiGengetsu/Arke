@@ -842,6 +842,12 @@ fn child_name(folder: *const ITEMIDLIST, item: *const ITEMIDLIST) -> Option<Arc<
         .map(|n| Arc::from(n.to_string_lossy().as_ref()))
 }
 
+/// Shell notices may use a simple ID list that does not compare equal to the parsed one.
+/// SAFETY: `item` must be an absolute list, kept locked for this call.
+pub(super) unsafe fn notice_in_folder(item: *const ITEMIDLIST, dir: &Path) -> bool {
+    pidl_path(item).is_some_and(|path| target_of(&path, dir) != Target::Elsewhere)
+}
+
 /// The file system path of the absolute item id list `pidl`; `None` for null or an item that
 /// isn't in the file system.
 fn pidl_path(pidl: *const ITEMIDLIST) -> Option<PathBuf> {

@@ -157,8 +157,8 @@ fn marks_are_asked_for_again_when_a_program_says_so(cx: &mut TestAppContext) {
     shell.mark_programs.lock()[0].1 = Some("plain");
     if let Some((dir, heard)) = &*shell.mark_notices.lock() {
         assert_eq!(dir, Path::new(DIR));
-        heard();
-        heard();
+        heard.try_send(()).unwrap();
+        let _ = heard.try_send(());
     }
     draws_marks(cx, BY, &[("plain.txt", "Cipher")]);
 }

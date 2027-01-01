@@ -11,9 +11,14 @@
 //! each program (`overlay_host.rs` in the app). Finding out which there are only reads the
 //! registry ([`components`]).
 
+use parking_lot::Mutex;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::UI::Shell::{ILGetSize, ILIsEqual, ILIsParent};
+use windows::Win32::UI::WindowsAndMessaging::GetShellWindow;
 
 use arke_core::thumbs::Thumbnail;
 use arke_core::wide;
@@ -324,35 +329,137 @@ pub fn wait(longest: Duration) -> bool {
 /// Posted for each notice of [`follow`]'s folder.
 const WM_NOTICE: u32 = WM_APP + 1;
 
-thread_local! {
-    /// What this thread calls for a notice.
-    static ON_NOTICE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+type Listeners = Arc<Mutex<Vec<Arc<Listener>>>>;
+
+struct Listener {
+    dir: PathBuf,
+    // Absolute ITEMIDLISTs are packed byte strings. Copy the list, never a COM interface.
+    folder: Box<[u8]>,
+    heard: flume::Sender<()>,
 }
 
-/// Follows what programs tell the shell of the items in a folder, until dropped.
-pub struct Following(u32);
+impl Listener {
+    fn matches(&self, item: *const ITEMIDLIST) -> bool {
+        let folder = self.folder.as_ptr().cast();
+        // SAFETY: both lists are complete and stay alive for the comparison. The notification
+        // is still locked. Match just the folder and its immediate children as the shell did.
+        let same = unsafe { ILIsEqual(folder, item) }.as_bool();
+        // SAFETY: the same two live lists, checking only immediate children.
+        let child = unsafe { ILIsParent(folder, item, true) }.as_bool();
+        // SAFETY: item is still locked. Use the folder-visit fallback for simple PIDLs.
+        same || child || unsafe { super::folder_visit::notice_in_folder(item, &self.dir) }
+    }
+}
 
-impl Drop for Following {
+enum Route {
+    Folder(flume::Sender<()>),
+    Shared(Listeners),
+}
+
+impl Route {
+    fn deliver(&self, item: *const ITEMIDLIST) {
+        match self {
+            Self::Folder(heard) => {
+                let _ = heard.try_send(());
+            }
+            Self::Shared(listeners) if !item.is_null() => {
+                // Shell comparisons may reenter the message loop. Hold no lock across them.
+                let live = listeners.lock().clone();
+                for listener in live {
+                    if listener.matches(item) {
+                        let _ = listener.heard.try_send(());
+                    }
+                }
+            }
+            Self::Shared(_) => {}
+        }
+    }
+}
+
+thread_local! {
+    static ON_NOTICE: RefCell<Option<Route>> = const { RefCell::new(None) };
+}
+
+// Without Explorer, Windows.Storage services registrations in our process. Each new
+// folder registration can leave a process handle behind. Share one subscription among
+// live views on such desktops only. A weak reference keeps neither thread nor window alive.
+struct Shared {
+    _thread: NoticeThread,
+    listeners: Listeners,
+}
+
+static SHARED: Mutex<Weak<Shared>> = Mutex::new(Weak::new());
+
+struct NoticeThread(u32);
+
+impl Drop for NoticeThread {
     fn drop(&mut self) {
-        // Fails only once the thread is gone.
-        // SAFETY: posts a message without pointers to the thread `follow` started.
+        // SAFETY: posts a message without pointers to the thread we started.
         let _ = unsafe { PostThreadMessageW(self.0, WM_QUIT, WPARAM(0), LPARAM(0)) };
     }
 }
 
-/// Calls `on_notice` when a program tells the shell that an item in `folder` changed how it looks,
-/// as those with marks do so File Explorer asks them again. Called on a thread of its own; the
-/// notices that come together make as many calls. `None` when Windows can't tell of the folder.
-/// Background thread: naming the folder may read it.
-pub fn follow(folder: &Path, on_notice: impl Fn() + Send + 'static) -> Option<Following> {
+struct Subscription {
+    shared: Arc<Shared>,
+    listener: Arc<Listener>,
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        self.shared
+            .listeners
+            .lock()
+            .retain(|other| !Arc::ptr_eq(&self.listener, other));
+    }
+}
+
+/// While the returned guard lives, notify the view of changes to marks in this folder.
+/// Called on a background thread. At most one notice needs to be pending per view.
+pub fn follow(folder: &Path, heard: flume::Sender<()>) -> Option<Box<dyn Send>> {
+    // SAFETY: only query whether Explorer brokers registrations on this desktop.
+    if !unsafe { GetShellWindow() }.is_invalid() {
+        return Some(Box::new(start(
+            Some(folder.to_path_buf()),
+            Route::Folder(heard),
+        )?));
+    }
+    let _com = Com::init().ok()?;
+    let item = parse(folder)?;
+    // SAFETY: the shell allocated a complete list; ILGetSize includes the terminator.
+    let size = unsafe { ILGetSize(Some(item.0)) };
+    // SAFETY: item owns all size bytes until after this copy.
+    let bytes = unsafe { std::slice::from_raw_parts(item.0.cast::<u8>(), size as usize) };
+    let listener = Arc::new(Listener {
+        folder: bytes.into(),
+        dir: folder.to_path_buf(),
+        heard,
+    });
+    let mut current = SHARED.lock();
+    let shared = if let Some(shared) = current.upgrade() {
+        shared
+    } else {
+        let listeners = Arc::new(Mutex::new(Vec::new()));
+        let thread = start(None, Route::Shared(Arc::clone(&listeners)))?;
+        let shared = Arc::new(Shared {
+            _thread: thread,
+            listeners,
+        });
+        *current = Arc::downgrade(&shared);
+        shared
+    };
+    drop(current);
+    shared.listeners.lock().push(Arc::clone(&listener));
+    Some(Box::new(Subscription { shared, listener }))
+}
+
+fn start(folder: Option<PathBuf>, route: Route) -> Option<NoticeThread> {
     let (started_tx, started_rx) = std::sync::mpsc::channel();
-    let folder = folder.to_path_buf();
     std::thread::Builder::new()
         .name("overlay-notices".into())
         .spawn(move || {
             let Ok(_com) = Com::init() else { return };
-            ON_NOTICE.with_borrow_mut(|call| *call = Some(Box::new(on_notice)));
-            let Some((window, registered)) = register(&folder) else {
+            ON_NOTICE.with_borrow_mut(|call| *call = Some(route));
+            let Some((window, registered)) = register(folder.as_deref()) else {
                 return;
             };
             // SAFETY: plain thread id query.
@@ -371,15 +478,22 @@ pub fn follow(folder: &Path, on_notice: impl Fn() + Send + 'static) -> Option<Fo
         })
         .ok()?;
     // Fails when the thread ended without it.
-    started_rx.recv().ok().map(Following)
+    started_rx.recv().ok().map(NoticeThread)
 }
 
-/// Asks for the notices of `folder`, to a window of this thread.
-fn register(folder: &Path) -> Option<(HWND, u32)> {
+fn parse(folder: &Path) -> Option<Pidl> {
     let name = wide(folder.as_os_str());
     let mut item = Pidl(std::ptr::null_mut());
     // SAFETY: the name is NUL-terminated, and `item` a valid out pointer that frees it.
     unsafe { SHParseDisplayName(PCWSTR(name.as_ptr()), None, &raw mut item.0, 0, None) }.ok()?;
+    Some(item)
+}
+
+fn register(folder: Option<&Path>) -> Option<(HWND, u32)> {
+    let item = match folder {
+        Some(folder) => parse(folder)?,
+        None => Pidl(std::ptr::null_mut()),
+    };
     let class = windows::core::w!("ArkeOverlayNotices");
     // SAFETY: the module handle of this executable; not freed.
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
@@ -412,7 +526,7 @@ fn register(folder: &Path) -> Option<(HWND, u32)> {
     .ok()?;
     let entry = SHChangeNotifyEntry {
         pidl: item.0,
-        fRecursive: false.into(),
+        fRecursive: folder.is_none().into(),
     };
     let events = SHCNE_UPDATEITEM.0 | SHCNE_ATTRIBUTES.0 | SHCNE_UPDATEDIR.0;
     // SAFETY: our own window gets WM_NOTICE; `entry` is read during the call.
@@ -427,7 +541,7 @@ fn register(folder: &Path) -> Option<(HWND, u32)> {
         )
     };
     if registered == 0 {
-        log::info!("{}: no shell notices", folder.display());
+        log::info!("no shell notices for {folder:?}");
         // SAFETY: made above.
         let _ = unsafe { DestroyWindow(window) };
         return None;
@@ -442,26 +556,30 @@ unsafe extern "system" fn notice_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     if msg == WM_NOTICE {
-        // What it is about isn't looked at, only given back.
-        // SAFETY: w and l are what the shell posted for this notice, locked once.
+        let mut event = 0;
+        let mut lists: *mut *mut ITEMIDLIST = std::ptr::null_mut();
+        // SAFETY: the shell provided the lock handle and process ID in this message.
         let lock = unsafe {
             SHChangeNotification_Lock(
                 HANDLE(wparam.0 as *mut std::ffi::c_void),
                 lparam.0 as u32,
-                None,
-                None,
+                Some(&raw mut lists),
+                Some(&raw mut event),
             )
         };
         if !lock.is_invalid() {
-            // Unlocking only fails for a handle that isn't a lock.
+            if !lists.is_null() {
+                // SAFETY: for the three update events the first list names the item.
+                let item = unsafe { *lists };
+                ON_NOTICE.with_borrow(|route| {
+                    if let Some(route) = route {
+                        route.deliver(item);
+                    }
+                });
+            }
             // SAFETY: releases the lock taken above, once.
             let _ = unsafe { SHChangeNotification_Unlock(lock) };
         }
-        ON_NOTICE.with_borrow(|call| {
-            if let Some(call) = call {
-                call();
-            }
-        });
         return LRESULT(0);
     }
     // SAFETY: passes on the message as it came.
@@ -472,6 +590,31 @@ unsafe extern "system" fn notice_proc(
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "needs a fresh test process on a desktop without an Explorer shell"]
+    fn shared_notices_reach_only_live_views_of_the_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path();
+        let sub = dir.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let file = sub.join("item");
+        std::fs::write(&file, "test").unwrap();
+        let (tx, rx) = flume::bounded(1);
+        let first = follow(dir, tx).unwrap();
+        let (other_tx, other_rx) = flume::bounded(1);
+        let second = follow(&sub, other_tx).unwrap();
+        assert_eq!(SHARED.lock().upgrade().unwrap().listeners.lock().len(), 2);
+        crate::windows::shell_notify::tell_updated(&[file]);
+        other_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("item notice");
+        assert!(rx.try_recv().is_err(), "a grandchild is outside the watch");
+        drop(first);
+        assert_eq!(SHARED.lock().upgrade().unwrap().listeners.lock().len(), 1);
+        drop(second);
+        assert!(SHARED.lock().upgrade().is_none());
+    }
+
     /// What a program tells the shell of an item in the folder is heard, and nothing more once it
     /// is let go of.
     #[test]
@@ -480,10 +623,8 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("a.txt");
         std::fs::write(&file, "a").unwrap();
-        let (heard_tx, heard_rx) = std::sync::mpsc::channel();
-        let following = follow(folder.path(), move || {
-            let _ = heard_tx.send(());
-        });
+        let (heard_tx, heard_rx) = flume::bounded(1);
+        let following = follow(folder.path(), heard_tx);
         let following = following.expect("Windows tells of a folder on the disk");
         crate::windows::shell_notify::tell_updated(std::slice::from_ref(&file));
         heard_rx
@@ -494,7 +635,7 @@ mod tests {
         while heard_rx.recv_timeout(Duration::from_secs(20)).is_ok() {}
         assert_eq!(
             heard_rx.recv_timeout(Duration::from_secs(20)),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            Err(flume::RecvTimeoutError::Disconnected)
         );
     }
 

@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/workbench-memory.yml'
       - 'tools/memory-bench/**'
+      - 'crates/app/src/explorer/cloud.rs'
+      - 'crates/platform/src/windows/cloud.rs'
+      - 'crates/platform/src/windows/overlays.rs'
       - 'crates/app/src/workspace/workbench.rs'
       - 'crates/app/src/workspace/workbench/**'
   workflow_dispatch:

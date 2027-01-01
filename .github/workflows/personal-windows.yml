@@ -54,7 +54,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 3dfc44614f4d0a9c9e357bb31d8ae5b639ed3f13
+          ref: d760b58e36674c9a9063c3483c12c7fc9513b36f
           path: previous
       - name: Build the last delivered personal version for the upgrade test
         shell: pwsh

@@ -499,7 +499,9 @@ fn remote_shell_passes_local_calls_through_and_keeps_servers_out() {
     assert_eq!(inner.pdf_renders.lock().len(), 1);
     let _ = shell.cloud_scan(Path::new(r"C:\docs"), &[]);
     let _ = shell.cloud_scan(Path::new("sftp://u@h/docs"), &[]);
-    assert_eq!(inner.cloud_scans.lock().len(), 1);
+    let _ = shell.cloud_listing(Path::new(r"C:\docs"), &[], false);
+    let _ = shell.cloud_listing(Path::new("sftp://u@h/docs"), &[], true);
+    assert_eq!(inner.cloud_scans.lock().len(), 2);
     assert_eq!(shell.drive_key(local), inner.drive_key(local));
     if cfg!(windows) {
         assert_eq!(shell.drive_key(local), "C:");

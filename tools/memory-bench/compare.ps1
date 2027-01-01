@@ -79,6 +79,7 @@ function Measure-Window([string] $Kind, [int] $Round) {
             Start-Sleep -Milliseconds 500
         }
         Write-Host "$Kind round $Round private=$(Get-Middle $samples.PrivateBytes) workingSet=$(Get-Middle $samples.WorkingSet)"
+        Write-Host "$Kind round $Round settled handles=$(Get-Middle $samples.Handles)"
         $samples | Export-Csv -LiteralPath $csv -Append
         [pscustomobject]@{
             Kind=$Kind; Round=$Round
@@ -96,6 +97,7 @@ function Measure-Window([string] $Kind, [int] $Round) {
     }
 }
 Write-Host "Samples: $csv"
+Write-Host "Explorer shell present: $([WindowDriver]::GetShellWindow() -ne [IntPtr]::Zero)"
 $all = foreach ($round in 1..$Runs) {
     $order = if ($round % 2) { 'Base','Head' } else { 'Head','Base' }
     foreach ($kind in $order) { Measure-Window $kind $round }

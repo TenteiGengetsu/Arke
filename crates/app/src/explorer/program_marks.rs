@@ -69,7 +69,7 @@ pub(crate) struct ProgramMarks {
 }
 
 struct Following {
-    _notices: Box<dyn Send>,
+    notices: Box<dyn Send>,
     _heard: Task<()>,
 }
 
@@ -244,13 +244,14 @@ impl Explorer {
             marks.round += 1;
             marks.revision += 1;
             marks.wait = None;
-            marks.following = None;
             for program in marks.programs.iter_mut().flatten() {
                 program.marks.clear();
                 program.next.clear();
             }
             if marks.any() {
                 self.follow_marks(path.clone(), cx);
+            } else {
+                marks.following = None;
             }
         } else if self.program_marks.version != Some(version) {
             self.program_marks.version = Some(version);
@@ -275,16 +276,17 @@ impl Explorer {
     }
 
     /// Hears what programs tell the shell of the items in `dir`.
-    fn follow_marks(&self, dir: PathBuf, cx: &Context<Self>) {
+    fn follow_marks(&mut self, dir: PathBuf, cx: &Context<Self>) {
         let shell = Arc::clone(&self.services.shell);
         let (notice_tx, notice_rx) = flume::bounded(1);
         let asked = dir.clone();
+        // Stop hearing stale notices immediately, but keep the registration alive until
+        // the next watch can reuse it on desktops without Explorer.
+        let previous = self.program_marks.following.take().map(|old| old.notices);
         let followed = crate::ask::on_thread("program-marks-follow", move || {
-            let heard = Box::new(move || {
-                // One waiting to be heard says as much as ten.
-                let _ = notice_tx.try_send(());
-            });
-            shell.follow_marks(&asked, heard)
+            let next = shell.follow_marks(&asked, notice_tx);
+            drop(previous);
+            next
         });
         cx.spawn(async move |this, cx| {
             let Some(Some(notices)) = followed.await else {
@@ -302,7 +304,7 @@ impl Explorer {
                     }
                 });
                 this.program_marks.following = Some(Following {
-                    _notices: notices,
+                    notices,
                     _heard: heard,
                 });
             });
