@@ -38,7 +38,7 @@ function Measure-Window([string] $Kind, [int] $Round) {
     $work = Join-Path $outDir "$Kind-$Round"
     $null = New-Item -ItemType Directory -Path (Join-Path $work 'data') -Force
     $settings = if ($Scenario -eq 'AfterTools') {
-        '{"version":4,"onboarding_done":true,"shortcuts":{"select_all":["f7"],"workbench_plan":["f8"],"workbench_diff":["f9"],"workbench_rename":["f11"]}}'
+        '{"version":4,"onboarding_done":true,"shortcuts":{"go_up":["f4"],"select_all":["f7"],"workbench_plan":["f8"],"workbench_diff":["f9"],"workbench_rename":["f11"]}}'
     } else { '{}' }
     [IO.File]::WriteAllText((Join-Path $work 'data/settings.json'), $settings)
     [IO.File]::WriteAllText((Join-Path $work 'portable.txt'), 'measurement')

@@ -28,7 +28,7 @@ function Invoke-Result([WindowDriver]$Driver, [IntPtr]$Main, [int]$Key, [string]
         # Only the initial Compare/Preview button, once. Never click a subsequent Apply action.
         $title = $Driver.Title($h)
         if ($title -notin '目录比较 · 同步预览','高级改名') { throw "Unexpected tool '$title'." }
-        Start-Sleep -Milliseconds 115
+        Start-Sleep -Milliseconds 200
         $client = $Driver.Client($h)
         $scale = [WindowDriver]::GetDpiForWindow($h) / 96.0
         $Driver.Click($h, ($client.Right - 46 * $scale), ($client.Bottom - 26 * $scale))
@@ -39,6 +39,8 @@ function Invoke-Result([WindowDriver]$Driver, [IntPtr]$Main, [int]$Key, [string]
         if ($timer.Elapsed.TotalSeconds -gt 20) { throw "Window did not close: $actual" }
         Start-Sleep -Milliseconds 15
     }
+    # The OS may have hidden the tool before its owner has processed activation.
+    Start-Sleep -Milliseconds 100
     return $actual
 }
 function Invoke-ToolCycles($Process, [WindowDriver]$Driver, [string]$Kind, [int]$Round, [string]$Csv) {
@@ -64,7 +66,9 @@ function Invoke-ToolCycles($Process, [WindowDriver]$Driver, [string]$Kind, [int]
                 $diff = Invoke-Result $Driver $main 120 '^文本差异 · 1 处差异$'
                 $rename = Invoke-Result $Driver $main 122 '^高级改名 · 2 项预览$'
             }
-            $Driver.Key($main,8) # Backspace
+            # Backspace is limited to FileList. Use the same GoUp action in the wider
+            # Explorer context, even if the pane is still restoring the list's focus.
+            $Driver.Key($main,115) # F4, private test profile only
             $null = Wait-Title $Driver $main '^Pair - '
             Start-Sleep -Milliseconds 120
         }
