@@ -357,6 +357,8 @@ impl Panel {
         if self.activity != Activity::Idle {
             let (title, message) = if self.activity == Activity::Writing {
                 ("正在改名", "请等待写入完成后再关闭窗口。")
+            } else if self.progress.stop.load(Ordering::Relaxed) {
+                ("正在取消", "正在结束本次任务。")
             } else if self.progress.paused.load(Ordering::Relaxed) {
                 ("已暂停", "点击“继续”恢复比较，或取消本次扫描。")
             } else {
@@ -417,6 +419,7 @@ impl Panel {
                 .child(hint("左侧文件").flex_1())
                 .child(hint("右侧文件").flex_1()),
             Tool::Rename => row()
+                .child(plan_slot(EDIT_W).child(hint("操作")))
                 .child(hint("原名称").flex_1())
                 .child(hint("新名称与冲突").flex_1()),
             Tool::Pins => unreachable!(),
@@ -579,6 +582,21 @@ impl Panel {
             .child(actions)
     }
 
+    fn escape(&mut self, _: &EscapeTool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.activity == Activity::Writing {
+            return;
+        }
+        if self.editing.take().is_some() {
+            w.focus(&self.focus, cx);
+            cx.notify();
+        } else if !self.undo.is_empty() {
+            self.message = "关闭后将无法撤销本批改名。确认关闭请按 Ctrl+W。".into();
+            cx.notify();
+        } else {
+            w.remove_window();
+        }
+    }
+
     fn close(&mut self, _: &CloseTool, w: &mut Window, _: &mut Context<Self>) {
         if self.activity != Activity::Writing {
             w.remove_window();
@@ -634,6 +652,7 @@ impl Render for Panel {
             .key_context("Workbench")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::close))
+            .on_action(cx.listener(Self::escape))
             .on_action(|_: &NextToolControl, w, cx| w.focus_next(cx))
             .on_action(|_: &PrevToolControl, w, cx| w.focus_prev(cx))
             .size_full()

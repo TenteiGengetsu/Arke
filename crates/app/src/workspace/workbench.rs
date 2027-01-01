@@ -36,11 +36,14 @@ use std::{
 };
 use view::{action, column, hint};
 
-gpui::actions!(workbench, [CloseTool, NextToolControl, PrevToolControl]);
+gpui::actions!(
+    workbench,
+    [CloseTool, EscapeTool, NextToolControl, PrevToolControl]
+);
 pub(crate) fn bind_keys(cx: &mut App) {
     let scope = Some("Workbench");
     cx.bind_keys([
-        KeyBinding::new("escape", CloseTool, scope),
+        KeyBinding::new("escape", EscapeTool, scope),
         KeyBinding::new("ctrl-w", CloseTool, scope),
         KeyBinding::new("tab", NextToolControl, scope),
         KeyBinding::new("shift-tab", PrevToolControl, scope),
@@ -68,6 +71,7 @@ const DIRECTION_W: f32 = 76.;
 const STATE_W: f32 = 94.;
 const SIZE_W: f32 = 106.;
 const ACTION_W: f32 = 88.;
+const EDIT_W: f32 = 60.;
 fn plan_slot(width: f32) -> Div {
     div()
         .flex()
@@ -507,8 +511,15 @@ impl Panel {
                         .await;
                     if !weak
                         .update(cx, |this, cx| {
-                            cx.notify();
-                            this.activity != Activity::Idle && Arc::ptr_eq(&this.progress, &token)
+                            if this.activity == Activity::Idle
+                                || !Arc::ptr_eq(&this.progress, &token)
+                            {
+                                return false;
+                            }
+                            if !token.paused.load(Ordering::Relaxed) {
+                                cx.notify();
+                            }
+                            true
                         })
                         .unwrap_or(false)
                     {
@@ -918,10 +929,12 @@ impl Panel {
                 c.allows(Direction::ToRight) || c.allows(Direction::ToLeft),
                 cx,
                 move |s, _, cx| {
-                    if let Outcome::Plan(summary) = &mut s.outcome {
-                        summary.cycle(&mut s.changes[i]);
+                    if let Outcome::Plan(summary) = &mut s.outcome
+                        && let Some(change) = s.changes.get_mut(i)
+                    {
+                        summary.cycle(change);
+                        cx.notify();
                     }
-                    cx.notify();
                 },
             )))
             .child(
@@ -946,11 +959,13 @@ impl Panel {
                     .id("change-path")
                     .tooltip_below(detail),
             )
-            .child(
-                plan_slot(SIZE_W)
-                    .justify_end()
-                    .child(format!("{} B", c.bytes())),
-            );
+            .child(plan_slot(SIZE_W).justify_end().child(
+                if c.dir == Direction::Skip || c.directory {
+                    "—".to_owned()
+                } else {
+                    format!("{} B", c.bytes())
+                },
+            ));
         let mut actions = plan_slot(ACTION_W).justify_end();
         if c.pair {
             actions = actions.child(action(
@@ -960,6 +975,9 @@ impl Panel {
                 true,
                 cx,
                 move |s, w, cx| {
+                    let Some(change) = s.changes.get(i).filter(|c| c.pair) else {
+                        return;
+                    };
                     let pair = s.pair(cx);
                     Self::open(
                         Opening {
@@ -970,7 +988,7 @@ impl Panel {
                             paths: vec![],
                             workspace: s.workspace.clone(),
                             owner: s.owner,
-                            pair: std::array::from_fn(|j| pair[j].join(&s.changes[i].names[j])),
+                            pair: std::array::from_fn(|j| pair[j].join(&change.names[j])),
                         },
                         w,
                         cx,
@@ -996,7 +1014,7 @@ impl Panel {
                 let path = r.path.clone();
                 let name = r.new_name.clone();
                 line = line
-                    .child(action(
+                    .child(plan_slot(EDIT_W).child(action(
                         "edit",
                         "修正",
                         ButtonVariant::Standard,
@@ -1007,7 +1025,7 @@ impl Panel {
                             s.set(5, name.clone(), cx);
                             cx.notify();
                         },
-                    ))
+                    )))
                     .child(
                         div().flex_1().truncate().child(
                             r.path
@@ -1017,9 +1035,29 @@ impl Panel {
                                 .to_string(),
                         ),
                     )
-                    .child("→")
-                    .child(div().flex_1().truncate().child(r.new_name.clone()))
-                    .child(div().text_color(theme::danger()).child(r.problem.clone()));
+                    .child(
+                        row()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .truncate()
+                                    .id("rename-target")
+                                    .tooltip_below(r.new_name.clone())
+                                    .child(r.new_name.clone()),
+                            )
+                            .when(!r.problem.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .flex_1()
+                                        .truncate()
+                                        .text_color(theme::danger())
+                                        .id("rename-conflict")
+                                        .tooltip_below(r.problem.clone())
+                                        .child(r.problem.clone()),
+                                )
+                            }),
+                    );
             } else {
                 line = line.child(preview.notes[i - preview.rows.len()].clone());
             }

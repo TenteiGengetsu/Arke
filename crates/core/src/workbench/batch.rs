@@ -295,6 +295,21 @@ mod tests {
     }
 
     #[test]
+    fn a_late_collision_restores_earlier_renames() {
+        let dir = tempfile::tempdir().unwrap();
+        let [a, b, new_a, new_b] = ["a", "b", "new-a", "new-b"].map(|n| dir.path().join(n));
+        fs::write(&a, "first").unwrap();
+        fs::write(&b, "second").unwrap();
+        fs::write(&new_b, "occupied").unwrap();
+        let steps = [(a.clone(), new_a.clone()), (b.clone(), new_b.clone())];
+        assert!(execute(&steps, run).unwrap_err().contains("occupied"));
+        assert!(!new_a.exists());
+        assert_eq!(fs::read(a).unwrap(), b"first");
+        assert_eq!(fs::read(b).unwrap(), b"second");
+        assert_eq!(fs::read(new_b).unwrap(), b"occupied");
+    }
+
+    #[test]
     fn rename_modes() {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("A甲.png");
