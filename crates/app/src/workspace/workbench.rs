@@ -754,6 +754,8 @@ impl Panel {
         let env = JobEnv::outside_pane(&self.services, Explorer::owner_from(w), cx);
         let mut ids = self.ids.clone();
         let shell = Arc::clone(&self.services.shell);
+        // Writing removes the form and the focused action. Keep the dialog's key context.
+        w.focus(&self.focus, cx);
         self.activity = Activity::Writing;
         self.run(cx, move |_| {
             let reverse = batch::execute(&steps, |from, to| {

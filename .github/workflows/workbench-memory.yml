@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/workbench-memory.yml'
       - 'tools/memory-bench/**'
+      - 'crates/app/src/workspace/workbench.rs'
+      - 'crates/app/src/workspace/workbench/**'
   workflow_dispatch:
 
 permissions:

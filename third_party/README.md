@@ -959,6 +959,10 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   before the app hears that it is no longer the active one, and asked for its bounds then,
   upstream answered with an empty rectangle, which Arke saved as the window's place (#1754).
   Test: `a_destroyed_window_keeps_its_last_placement`.
+- Personal build, patch 0065. `trim_unused_gpu_buffers` in `src/platform.rs` posts a request to
+  the existing platform window to flush the DirectX context and trim idle allocations after
+  the last file tool closes. The main renderer stays bound. The existing idle release still
+  clears its state when all windows are gone.
 
 ## accesskit_windows 0.34.0
 
