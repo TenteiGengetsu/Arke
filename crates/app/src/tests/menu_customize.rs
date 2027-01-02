@@ -92,6 +92,67 @@ pub(super) fn labels_at(
     })
 }
 
+#[gpui::test]
+fn workbench_rows_can_be_dragged_hidden_and_restored(cx: &mut TestAppContext) {
+    let cx = menu_order_page(cx);
+    let rename = "menu-editor entry workbench_rename";
+    let open = "menu-editor entry open";
+    let from = drawn(cx, rename);
+    let to = drawn(cx, open);
+    drag(cx, from, to);
+    let st = settings(cx);
+    assert!(place_of(&st, "workbench_rename") < place_of(&st, "open"));
+    let from = drawn(cx, rename);
+    let to = drawn(cx, "menu-editor-hidden");
+    drag(cx, from, to);
+    assert_eq!(settings(cx).menu_hidden, ["workbench_rename"]);
+    let from = drawn(cx, "menu-editor hidden workbench_rename");
+    let to = drawn(cx, open);
+    drag(cx, from, to);
+    assert!(settings(cx).menu_hidden.is_empty());
+    assert!(drawn(cx, rename).top() < drawn(cx, open).top());
+}
+
+#[gpui::test]
+fn workbench_layout_applies_to_the_open_menu(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let root = if cfg!(windows) { r"C:\m" } else { "/m" };
+    fs.insert_dir(root, vec![dir("docs"), file("a.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), root);
+    wait_until(cx, &view, "load", loaded(root));
+    let plan = t!("cmd.workbench_plan").into_owned();
+    let rename = t!("cmd.workbench_rename").into_owned();
+    change(cx, |s| s.menu_layout = layout_first("workbench_plan"));
+    right_click(&view, cx, Some(0));
+    let rows = menu_labels(&view, cx).unwrap();
+    assert_eq!(rows.first(), Some(&plan));
+    assert_eq!(rows.iter().filter(|row| **row == plan).count(), 1);
+    cx.simulate_keystrokes("escape");
+    change(cx, |s| {
+        s.menu_layout = layout_with_buttons(&["workbench_plan"]);
+        s.menu_hidden = vec!["workbench_rename".into()];
+    });
+    right_click(&view, cx, Some(0));
+    assert_eq!(icon_buttons(&view, cx).1[0].0, plan);
+    let rows = menu_labels(&view, cx).unwrap();
+    assert!(!rows.contains(&rename));
+    assert!(!rows.contains(&plan));
+    cx.simulate_keystrokes("escape");
+    cx.simulate_modifiers_change(Modifiers::shift());
+    right_click(&view, cx, Some(0));
+    assert!(menu_labels(&view, cx).unwrap().contains(&rename));
+    cx.simulate_keystrokes("escape");
+    cx.simulate_modifiers_change(Modifiers::none());
+    change(cx, |s| {
+        s.menu_layout.clear();
+        s.menu_hidden.clear();
+    });
+    right_click(&view, cx, Some(1));
+    let rows = menu_labels(&view, cx).unwrap();
+    assert!(rows.contains(&rename));
+    assert!(!rows.contains(&plan));
+}
+
 /// A folder's menu has "New file…" and "New folder…" in "New", reached with the keyboard too,
 /// and New folder as a row a click away, the first below Open's group (#2350); a file's menu has
 /// neither. "Move to new folder" can be turned off (#190).

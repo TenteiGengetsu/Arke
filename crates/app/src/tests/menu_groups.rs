@@ -16,6 +16,33 @@ use super::*;
 use crate::settings::Settings;
 use crate::shell::ShellMenuEntry;
 
+#[gpui::test]
+fn workbench_group_observes_the_selection_and_hidden_rows(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let root = if cfg!(windows) { r"C:\g" } else { "/g" };
+    fs.insert_dir(root, vec![file("a.txt", 1), file("b.txt", 2)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), root);
+    wait_until(cx, &view, "load", loaded(root));
+    change(cx, |s| {
+        s.menu_layout = with_group(&["workbench_diff", "workbench_plan", "workbench_rename"]);
+        s.menu_hidden = vec!["workbench_rename".into()];
+    });
+    right_click(&view, cx, Some(0));
+    assert!(
+        !menu_labels(&view, cx)
+            .unwrap()
+            .contains(&"Tools ›".to_owned())
+    );
+    cx.simulate_keystrokes("escape ctrl-a");
+    right_click(&view, cx, Some(1));
+    highlight(cx, "Tools");
+    cx.simulate_keystrokes("right");
+    assert_eq!(
+        labels_at(&view, cx, 1),
+        [t!("cmd.workbench_diff").into_owned()]
+    );
+}
+
 /// The layout as built with a group `Tools` of `rows` in the place of the first of them.
 fn with_group(rows: &[&str]) -> Vec<String> {
     let mut layout: Vec<String> = Vec::new();

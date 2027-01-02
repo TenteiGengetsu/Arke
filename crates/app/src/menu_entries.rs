@@ -386,6 +386,15 @@ menu_entries! {
         }
         entry("more_options", Icon::Menu, &["menu.more_options"]).row_only() => {}
         entry("remove_recent", Icon::Close, &["menu.remove_recent"]).row_only() => {}
+        entry("workbench_plan", Icon::Compare, &["cmd.workbench_plan"]) => {
+            C::Workbench(crate::workspace::Tool::Plan) => plain().id("workbench_plan").local(),
+        }
+        entry("workbench_diff", Icon::ViewList, &["cmd.workbench_diff"]) => {
+            C::Workbench(crate::workspace::Tool::Diff) => plain().id("workbench_diff").local(),
+        }
+        entry("workbench_rename", Icon::Rename, &["cmd.workbench_rename"]) => {
+            C::Workbench(crate::workspace::Tool::Rename) => plain().id("workbench_rename").local(),
+        }
         entry("cut", Icon::Cut, &["menu.cut"]).core() => {
             C::Cut => row("cut").id("cut").verbs(&["cut"]).takes_away(),
         }
@@ -414,9 +423,6 @@ menu_entries! {
         C::EditAddress => plain().glyph(Icon::Rename).id("focus_path_bar"),
         C::ToggleSync => plain().glyph(Icon::Link).id("toggle_sync_browsing"),
         C::ToggleCompare => plain().glyph(Icon::Compare).id("compare_folders"),
-        C::Workbench(crate::workspace::Tool::Plan) => plain().glyph(Icon::Compare).id("workbench_plan").local(),
-        C::Workbench(crate::workspace::Tool::Diff) => plain().glyph(Icon::ViewList).id("workbench_diff").local(),
-        C::Workbench(crate::workspace::Tool::Rename) => plain().glyph(Icon::Rename).id("workbench_rename").local(),
         C::Workbench(crate::workspace::Tool::Pins) => plain().glyph(Icon::Pin).id("workbench_pins"),
         C::Custom(_) => plain().glyph(Icon::Bolt),
         C::DropCancel

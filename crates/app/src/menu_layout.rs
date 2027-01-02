@@ -119,7 +119,7 @@ pub(crate) fn item_of(hidden: &str) -> Option<&str> {
 /// they fit, in groups as there. It draws none of the others just as built; what a layout lacks is
 /// added by it. Only lines every menu with the rows around them has are in it: the one below the
 /// cloud's rows comes with them (`part_cloud_items`).
-pub(crate) const DEFAULT: [&str; 58] = [
+pub(crate) const DEFAULT: [&str; 62] = [
     "icon:cut",
     "icon:copy",
     "icon:rename",
@@ -178,6 +178,10 @@ pub(crate) const DEFAULT: [&str; 58] = [
     "more_options",
     LINE,
     "remove_recent",
+    LINE,
+    "workbench_plan",
+    "workbench_diff",
+    "workbench_rename",
 ];
 
 /// One place of the layout.
@@ -347,6 +351,19 @@ pub(crate) fn resolve(stored: &[String], own: &[&'static str], pinned: &[String]
     }
     if open {
         layout.push(Token::End);
+    }
+    // Before these tools were editable they always followed the user's last group,
+    // even when "Remove from recent" had been moved to the top or into a submenu.
+    let tools = ["workbench_plan", "workbench_diff", "workbench_rename"];
+    if !layout
+        .iter()
+        .filter_map(Token::key)
+        .any(|key| tools.contains(&key))
+    {
+        if !matches!(layout.last(), None | Some(Token::Line)) {
+            layout.push(Token::Line);
+        }
+        layout.extend(tools.map(Token::Entry));
     }
     // The entry before it, and the last before it that is a row: a row doesn't go by a button.
     let mut before: Option<&'static str> = None;
@@ -1471,13 +1488,26 @@ mod tests {
              - extract - set_background - import_settings - archive move_new_folder - panes \
              - new_window open_split paste_into target open_with pin move_place move_group \
              rename_place hide_place disconnect eject format cleanup search_network forget secure terminal tags shelf cloud \
-             copy_path relative_path reveal properties - pin:A more_options - remove_recent"
+             copy_path relative_path reveal properties - pin:A more_options - remove_recent \
+             - workbench_plan workbench_diff workbench_rename"
         );
         let built: Vec<&str> = BACKGROUND.iter().map(|(label, _)| *label).collect();
         assert_eq!(arranged(&BACKGROUND, &Plan::of(&layout)), built);
         let layout = of_menu(FOLDER.iter().map(slot), &[]);
         let built: Vec<&str> = FOLDER.iter().map(|(label, _)| *label).collect();
         assert_eq!(arranged(&FOLDER, &Plan::of(&layout)), built);
+    }
+
+    #[test]
+    fn older_layouts_keep_the_tools_below_the_last_group() {
+        let mut old =
+            DEFAULT[..=DEFAULT.iter().position(|&k| k == "more_options").unwrap()].to_vec();
+        old.insert(4, "remove_recent");
+        old.insert(5, "pin:A");
+        let layout = resolve(&texts(&old), &texts(&["A"]));
+        old.extend([LINE, "workbench_plan", "workbench_diff", "workbench_rename"]);
+        assert_eq!(written(&layout), old.join(" "));
+        assert_eq!(resolve(&texts(&old), &texts(&["A"])), layout);
     }
 
     /// The line a menu shows between two of its rows stands for all the lines between them: taken

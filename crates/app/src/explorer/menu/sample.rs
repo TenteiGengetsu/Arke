@@ -14,8 +14,8 @@ use gpui::{RenderImage, SharedString};
 
 use super::access::own_access;
 use super::build::{
-    add_cloud_items, add_custom_rows, archive_menu, buttons_as_rows, command_entry, file_pin_label,
-    hide_entries, more_options, order_slot, pin_label, remote_menu,
+    add_cloud_items, add_custom_rows, add_workbench_rows, archive_menu, buttons_as_rows,
+    command_entry, file_pin_label, hide_entries, more_options, order_slot, pin_label, remote_menu,
 };
 use super::open_with::open_with_submenu;
 use super::submenus::folded;
@@ -29,6 +29,7 @@ use crate::menu_entries::{command_def, entry_def};
 use crate::menu_layout::{self, Place, Plan, Put, Slot, Submenu, Token};
 use crate::settings::Settings;
 use crate::shell::Access;
+use crate::workspace::Tool;
 
 /// What a name of a file stands for in a sample's row.
 const NAME: &str = "…";
@@ -98,7 +99,7 @@ impl MenuKind {
 
     /// Every row this kind of menu can have, as built.
     pub(super) fn built(self) -> Vec<MenuEntry> {
-        match self {
+        let mut rows = match self {
             Self::File => file(false),
             Self::Folder => folder(),
             Self::Background => background(),
@@ -109,7 +110,18 @@ impl MenuKind {
             Self::Remote => remote_menu(file(false)),
             Self::Search => file(true),
             Self::Side => side(),
+        };
+        // Local searches and multiple selections can contain both files and folders.
+        match self {
+            Self::File => add_workbench_rows(&mut rows, [Tool::Rename]),
+            Self::Folder => add_workbench_rows(&mut rows, [Tool::Plan, Tool::Rename]),
+            Self::Background => add_workbench_rows(&mut rows, [Tool::Plan]),
+            Self::Several | Self::Search => {
+                add_workbench_rows(&mut rows, [Tool::Plan, Tool::Diff, Tool::Rename]);
+            }
+            Self::Archive | Self::Remote | Self::Side => {}
         }
+        rows
     }
 
     /// [`Self::built`], with the user's commands `own` that this kind of menu can have.
@@ -886,6 +898,32 @@ mod tests {
                     assert_eq!(labels(&arranged), names, "{kind:?} without {gone:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn workbench_preview_covers_each_local_selection_kind() {
+        use MenuKind as K;
+        let plan = "workbench_plan";
+        let diff = "workbench_diff";
+        let rename = "workbench_rename";
+        let settings = Settings::default();
+        for kind in K::ALL {
+            let expected: &[&str] = match kind {
+                K::File => &[rename],
+                K::Folder => &[plan, rename],
+                K::Background => &[plan],
+                K::Several | K::Search => &[plan, diff, rename],
+                K::Archive | K::Remote | K::Side => &[],
+            };
+            let keys: Vec<_> = owners(kind, &settings)
+                .into_iter()
+                .filter_map(|owner| match owner {
+                    Some(Owner::Entry(key)) if key.starts_with("workbench_") => Some(key),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(keys, expected, "{kind:?}");
         }
     }
 

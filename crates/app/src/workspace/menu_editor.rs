@@ -3062,11 +3062,13 @@ mod tests {
                 K::Folder,
                 "open new_tab - new_folder new search_folder - archive move_new_folder - panes \
                  - new_window open_split paste_into target pin search_network terminal tags shelf cloud \
-                 copy_path relative_path reveal properties - more_options",
+                 copy_path relative_path reveal properties - more_options \
+                 - workbench_plan workbench_rename",
             ),
             (
                 K::Background,
-                "new paste paste_shortcut undo - view - pin terminal copy_path reveal properties - more_options",
+                "new paste paste_shortcut undo - view - pin terminal copy_path reveal properties - more_options \
+                 - workbench_plan",
             ),
             (
                 K::Side,
@@ -3085,12 +3087,14 @@ mod tests {
                 K::File,
                 "open open_as_folder - extract - set_background - import_settings - pin \
                  - archive move_new_folder - panes - target open_with tags shelf cloud \
-                 copy_path relative_path reveal properties - more_options",
+                 copy_path relative_path reveal properties - more_options \
+                 - workbench_rename",
             ),
             (
                 K::Background,
                 "new paste paste_shortcut undo - view - pin terminal - copy_path reveal properties \
-                 - more_options",
+                 - more_options \
+                 - workbench_plan",
             ),
             (
                 K::Archive,
@@ -3106,7 +3110,8 @@ mod tests {
                 K::Search,
                 "open open_as_folder - extract - set_background - import_settings - pin - panes \
                  - target open_with tags shelf cloud \
-                 copy_path relative_path reveal properties - more_options",
+                 copy_path relative_path reveal properties - more_options \
+                 - workbench_plan workbench_diff workbench_rename",
             ),
             (
                 K::Side,
@@ -3125,19 +3130,22 @@ mod tests {
                 K::File,
                 "open open_as_folder - extract - set_background - import_settings \
                  - archive move_new_folder - panes - target open_with tags shelf cloud \
-                 copy_path relative_path reveal - pin properties - more_options",
+                 copy_path relative_path reveal - pin properties - more_options \
+                 - workbench_rename",
             ),
             (
                 K::Folder,
                 "open new_tab - new_folder new search_folder - archive move_new_folder - panes \
                  - new_window open_split paste_into target tags shelf cloud copy_path \
-                 relative_path reveal terminal - pin search_network properties - more_options",
+                 relative_path reveal terminal - pin search_network properties - more_options \
+                 - workbench_plan workbench_rename",
             ),
             (
                 K::Several,
                 "open new_tab - extract - archive move_new_folder - panes \
                  - new_window tags shelf cloud copy_path relative_path reveal - properties \
-                 - more_options",
+                 - more_options \
+                 - workbench_plan workbench_diff workbench_rename",
             ),
             (
                 K::Archive,
@@ -3153,7 +3161,8 @@ mod tests {
                 K::Search,
                 "open open_as_folder - extract - set_background - import_settings - panes \
                  - target open_with tags shelf cloud copy_path relative_path reveal \
-                 - pin properties - more_options",
+                 - pin properties - more_options \
+                 - workbench_plan workbench_diff workbench_rename",
             ),
             (
                 K::Side,
@@ -3173,23 +3182,27 @@ mod tests {
                 K::File,
                 "open open_as_folder - extract - set_background - import_settings \
                  - archive move_new_folder - panes - pin - reveal target open_with tags shelf cloud \
-                 copy_path relative_path properties more_options",
+                 copy_path relative_path properties more_options \
+                 - workbench_rename",
             ),
             (
                 K::Folder,
                 "open new_tab new_window open_split - new_folder new search_folder - archive \
                  move_new_folder - panes - pin - search_network - terminal reveal paste_into \
-                 target tags shelf cloud copy_path relative_path properties more_options",
+                 target tags shelf cloud copy_path relative_path properties more_options \
+                 - workbench_plan workbench_rename",
             ),
             (
                 K::Background,
                 "new paste paste_shortcut undo - view - pin - terminal reveal copy_path properties \
-                 more_options",
+                 more_options \
+                 - workbench_plan",
             ),
             (
                 K::Several,
                 "open new_tab new_window - extract - archive move_new_folder - panes \
-                 - reveal tags shelf cloud copy_path relative_path properties more_options",
+                 - reveal tags shelf cloud copy_path relative_path properties more_options \
+                 - workbench_plan workbench_diff workbench_rename",
             ),
             (
                 K::Archive,
@@ -3205,7 +3218,8 @@ mod tests {
                 K::Search,
                 "open open_as_folder - extract - set_background - import_settings - panes - pin \
                  - reveal target open_with tags shelf cloud \
-                 copy_path relative_path properties more_options",
+                 copy_path relative_path properties more_options \
+                 - workbench_plan workbench_diff workbench_rename",
             ),
         ]
     };

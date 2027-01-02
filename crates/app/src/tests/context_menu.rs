@@ -51,7 +51,14 @@ fn background_menu_new_text_file_and_more_options(cx: &mut TestAppContext) {
     );
     cx.simulate_keystrokes("left");
     let more_options = format!("{} ›", t!("menu.more_options"));
-    assert_eq!(labels.last(), Some(&more_options));
+    assert_eq!(
+        &labels[labels.len() - 3..],
+        [
+            more_options,
+            "—".to_owned(),
+            t!("cmd.workbench_plan").into_owned()
+        ]
+    );
     wait_shell("background menu", || {
         !shell.background_menus.lock().is_empty()
     });
@@ -501,7 +508,8 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
             .as_ref()
             .map(|m| (m.depth(), m.labels_at(level)))
     };
-    cx.simulate_keystrokes("up right");
+    super::popup_menus::highlight_row(cx, &t!("menu.more_options"));
+    cx.simulate_keystrokes("right");
     assert_eq!(
         view.update(cx, |v, _| at(v, 1)),
         Some((

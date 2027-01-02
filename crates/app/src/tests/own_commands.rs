@@ -475,13 +475,13 @@ fn workbench_menu_observes_file_kinds(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(root));
     right_click(&view, cx, Some(0));
     let single = menu_labels(&view, cx).unwrap();
-    assert!(!single.iter().any(|l| l == "文本差异"));
-    assert!(single.iter().any(|l| l == "高级改名"));
+    assert!(!single.contains(&t!("cmd.workbench_diff").into_owned()));
+    assert!(single.contains(&t!("cmd.workbench_rename").into_owned()));
     cx.simulate_keystrokes("escape ctrl-a");
     cx.run_until_parked();
     right_click(&view, cx, Some(1));
     let pair = menu_labels(&view, cx).unwrap();
-    assert!(pair.iter().any(|l| l == "文本差异"));
+    assert!(pair.contains(&t!("cmd.workbench_diff").into_owned()));
 }
 
 #[gpui::test]

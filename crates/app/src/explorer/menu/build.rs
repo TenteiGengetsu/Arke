@@ -28,6 +28,7 @@ use crate::explorer::enter::{as_folder, is_shortcut_file};
 use crate::explorer::{Explorer, PendingDrop, ViewMode};
 use crate::menu_entries::command_def;
 use crate::settings::SettingsStore;
+use crate::workspace::Tool;
 
 /// An early menu older than this isn't shown: the press was let go somewhere unheard of.
 const EARLY_MENU_FOR: Duration = Duration::from_secs(3);
@@ -281,7 +282,7 @@ impl Explorer {
     ) {
         self.cancel_early_menu();
         let targets = self.menu_targets();
-        let mut entries = workbench_entries(&targets, true);
+        let mut entries = workbench_entries();
         decorate(&mut entries);
         let menu = ContextMenu::new(position, entries, cx.focus_handle(), targets, Some(&**cx));
         window.focus(&menu.focus, cx);
@@ -351,12 +352,17 @@ impl Explorer {
         }
         let tags = add_tags_row(&mut entries, &targets, cx);
         add_custom_rows(&mut entries, self.custom_rows(&targets, cx), KEYED);
-        let entries = as_set(entries, extended, None, cx);
+        let from_more = std::mem::take(&mut self.row_fold.menu_from_more);
         let place = targets
             .first()
             .map_or_else(|| self.display_path(), |(p, _)| Some(p.as_path()));
         let off_disk = place.is_some_and(arke_core::site::off_disk);
         let in_archive = place.is_some_and(arke_core::archive_path::in_archive);
+        // A right click follows the user's layout. Toolbar overflow still offers all tools.
+        if !from_more && !off_disk && !in_archive {
+            add_workbench_rows(&mut entries, selection_tools(&targets));
+        }
+        let entries = as_set(entries, extended, None, cx);
         let mut entries = if in_archive {
             let fixed = place.is_some_and(|place| self.fixed_archive(place).is_some());
             archive_menu(entries, fixed)
@@ -370,7 +376,6 @@ impl Explorer {
         // Opened from the pane row's "⋯" with Sort folded into it (#474): its choices come along.
         // The background menu has them anyway.
         // The background menu has "Sort by" anyway, and while searching there is no Sort.
-        let from_more = std::mem::take(&mut self.row_fold.menu_from_more);
         let row = self.row_fold.row.filter(|_| from_more);
         // "New folder" folded in with a selection (#2385): the selection's menu has none.
         if row.is_some_and(|row| self.new_folder_folded(&row)) && !targets.is_empty() {
@@ -392,12 +397,9 @@ impl Explorer {
         if row.is_some_and(|row| row.toggles_folded()) && self.pane.pair_toggles {
             add_rows(&mut entries, self.dual_toggle_items());
         }
-        if !off_disk && !in_archive {
-            let mut extra = workbench_entries(&targets, from_more);
-            if !extra.is_empty() {
-                extra.insert(0, MenuEntry::Separator);
-                add_rows(&mut entries, extra);
-            }
+        if from_more && !off_disk && !in_archive {
+            entries.push(MenuEntry::Separator);
+            entries.extend(workbench_entries());
         }
         let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets, Some(&**cx));
         menu.timeline.made = asked;
@@ -1676,22 +1678,47 @@ pub(super) fn hide_entries(entries: Vec<MenuEntry>, hidden: &[String]) -> Vec<Me
     out
 }
 
-fn workbench_entries(targets: &[(PathBuf, bool)], all: bool) -> Vec<MenuEntry> {
-    use crate::workspace::Tool;
-    let mut entries = Vec::new();
-    for tool in [Tool::Plan, Tool::Diff, Tool::Rename, Tool::Pins] {
-        if all
-            || match tool {
-                Tool::Plan => matches!(targets, [] | [(_, true)] | [(_, true), (_, true)]),
-                Tool::Diff => matches!(targets, [(_, false), (_, false)]),
-                Tool::Rename => !targets.is_empty(),
-                Tool::Pins => false,
-            }
-        {
-            entries.push(item(tool.title(), KEYED, MenuCommand::Workbench(tool)));
-        }
-    }
-    entries
+fn selection_tools(targets: &[(PathBuf, bool)]) -> impl Iterator<Item = Tool> {
+    let tools: &[Tool] = match targets {
+        [] => &[Tool::Plan],
+        [(_, true)] | [(_, true), (_, true)] => &[Tool::Plan, Tool::Rename],
+        [(_, false), (_, false)] => &[Tool::Diff, Tool::Rename],
+        _ => &[Tool::Rename],
+    };
+    tools.iter().copied()
+}
+
+fn workbench_entries() -> Vec<MenuEntry> {
+    [Tool::Plan, Tool::Diff, Tool::Rename, Tool::Pins]
+        .into_iter()
+        .map(|tool| item(tool.title(), KEYED, MenuCommand::Workbench(tool)))
+        .collect()
+}
+
+/// Keep the action strip last: the layout editor stops reading rows at that strip.
+pub(super) fn add_workbench_rows(
+    entries: &mut Vec<MenuEntry>,
+    tools: impl IntoIterator<Item = Tool>,
+) {
+    let rows = tools.into_iter().map(|tool| {
+        // Numeric mnemonics leave the native menu's localized letters alone.
+        let (label, key) = match tool {
+            Tool::Plan => (t!("cmd.workbench_plan"), '1'),
+            Tool::Diff => (t!("cmd.workbench_diff"), '2'),
+            Tool::Rename => (t!("cmd.workbench_rename"), '3'),
+            Tool::Pins => (t!("cmd.workbench_pins"), '4'),
+        };
+        MenuEntry::Item(MenuItem {
+            access: Some(crate::shell::Access { key, at: None }),
+            ..text_row(
+                label.into_owned().into(),
+                KEYED,
+                MenuCommand::Workbench(tool),
+                true,
+            )
+        })
+    });
+    append_group(entries, rows);
 }
 
 /// The user's own commands `rows` (key and name, `Explorer::custom_rows`) as built: right above
@@ -1722,6 +1749,10 @@ pub(super) fn add_custom_rows(
         entries.splice(at..at, rows);
         return;
     }
+    append_group(entries, rows);
+}
+
+fn append_group(entries: &mut Vec<MenuEntry>, rows: impl Iterator<Item = MenuEntry>) {
     // The icon row stays last, with the line above it.
     let at = match entries.as_slice() {
         [.., MenuEntry::Separator, MenuEntry::Actions(_)] => entries.len() - 2,
